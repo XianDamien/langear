@@ -5,7 +5,9 @@ import type { ResourceCard } from '@/services/content'
 import { extractApiError } from '@/services/coreApi'
 import PracticeFields from '@/components/study/modules/PracticeFields.vue'
 import ReviewAttemptStatus from '@/components/review/ReviewAttemptStatus.vue'
-import AIFeedbackPanel from '@/components/study/modules/AIFeedbackPanel.vue'
+import SentencePracticeCard from '@/components/review/SentencePracticeCard.vue'
+import ReviewPracticeCard from '@/components/review/ReviewPracticeCard.vue'
+import ReviewCardBack from '@/components/review/ReviewCardBack.vue'
 import ReviewRatingButtons from '@/components/review/ReviewRatingButtons.vue'
 const props = defineProps<{ attemptId: string }>()
 const emit = defineEmits<{ close: []; corrected: [] }>()
@@ -13,31 +15,27 @@ interface History extends FlippedReview { card: ResourceCard; correction: { allo
 const history = ref<History>()
 const busy = ref(false)
 const error = ref('')
-const recordingUrl = ref<string>()
-const recordingError = ref(false)
 const write = ref<{ key: string; body: { rating: Rating; expected_rating: Rating | null; rating_revision?: number; card_schedule_revision: number } }>()
 let generation = 0
-const fields = computed(() => Object.fromEntries(Object.entries({ ...history.value?.attempt.front_snapshot, ...history.value?.attempt.back_snapshot })))
-async function loadRecording(attempt: ReviewAttempt, request: number) {
-  recordingError.value = false
-  if (!attempt.media_asset_id) return
-  try {
-    const { data } = await reviewHttp.get<{ url: string }>('/media-assets/' + attempt.media_asset_id + '/url', { skipErrorMessage: true })
-    if (request === generation) recordingUrl.value = data.url
-  } catch { if (request === generation) recordingError.value = true }
-}
+const card = computed<ResourceCard | undefined>(() => history.value ? {
+  ...history.value.card, front: history.value.attempt.front_snapshot, back: history.value.attempt.back_snapshot,
+} : undefined)
+const isSentence = computed(() => card.value?.card_template_key.startsWith('sentence_'))
+const wordAnswer = computed(() => ({
+  english: card.value?.back.word || '', chinese: card.value?.back.meaning, note: card.value?.back.note,
+  phonetic: card.value?.back.phonetic, mnemonic: card.value?.back.mnemonic,
+}))
+const wordMedia = computed(() => Object.fromEntries(Object.entries(card.value?.back || {}).filter(([key]) => key === 'reference_audio' || key === 'image')))
 watch(() => props.attemptId, async id => {
   const request = ++generation
   history.value = undefined
   busy.value = false
-  recordingUrl.value = undefined
   error.value = ''
   write.value = undefined
   try {
     const { data } = await reviewHttp.get<History>('/attempts/' + id + '/history', { skipErrorMessage: true })
     if (request !== generation) return
     history.value = data
-    void loadRecording(data.attempt, request)
   } catch (cause) { if (request === generation) error.value = extractApiError(cause).message }
 }, { immediate: true })
 async function correct(rating: Rating) {
@@ -67,14 +65,15 @@ async function retryFeedback() {
 </script>
 <template>
   <section
-    class="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col rounded-lg border border-slate-200 bg-white p-5"
+    class="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col px-4 py-4"
     aria-label="历史作答"
     data-testid="attempt-history"
   >
-    <header class="mb-4 flex items-center justify-between">
+    <header class="mb-3 flex shrink-0 items-center justify-between">
       <h2 class="font-semibold">
         回看本次练习
-      </h2><button
+      </h2>
+      <button
         type="button"
         :disabled="busy"
         class="text-sm underline"
@@ -83,78 +82,94 @@ async function retryFeedback() {
         返回当前练习
       </button>
     </header>
-    <div class="min-h-0 flex-1 space-y-4 overflow-auto">
-      <p
-        v-if="error"
-        role="alert"
-        class="text-amber-700"
+    <p
+      v-if="error"
+      role="alert"
+      class="mb-3 shrink-0 text-amber-700"
+    >
+      {{ error }}
+    </p>
+    <template v-if="history && card">
+      <SentencePracticeCard
+        v-if="isSentence"
+        :key="history.attempt.id"
+        :card="card"
+        :is-flipped="true"
+        :attempt="history.attempt"
+        :busy="busy"
+        class="min-h-0 flex-1"
       >
-        {{ error }}
-      </p>
-      <template v-if="history">
-        <PracticeFields :fields="fields" />
-        <p
-          v-if="history.attempt.input_snapshot.type === 'text'"
-          class="whitespace-pre-wrap text-sm"
-        >
-          本次作答：{{ history.attempt.input_snapshot.text }}
-        </p>
-        <audio
-          v-if="recordingUrl"
-          :src="recordingUrl"
-          controls
-          preload="metadata"
-          class="w-full"
-        />
-        <p
-          v-if="recordingError"
-          class="text-sm text-amber-700"
-        >
-          本次录音暂时无法播放。<button
-            type="button"
-            class="underline"
-            @click="loadRecording(history.attempt, generation)"
+        <template #processing>
+          <ReviewAttemptStatus
+            :attempt="history.attempt"
+            :show-details="false"
+            @retry="retryFeedback"
+          />
+        </template>
+        <template #feedback>
+          <ReviewAttemptStatus
+            v-if="card.card_template_key !== 'sentence_retelling'"
+            :attempt="history.attempt"
+            @retry="retryFeedback"
+          />
+        </template>
+        <template #rating>
+          <p
+            v-if="history.correction.reason"
+            class="mb-2 text-sm text-slate-500"
           >
-            重试
-          </button>
-        </p>
-        <ReviewAttemptStatus
-          :attempt="history.attempt"
-          @retry="retryFeedback"
-        />
-        <AIFeedbackPanel
-          v-if="history.attempt.ai_feedback"
-          :feedback="{ feedback: { ...history.attempt.ai_feedback, issues: history.attempt.ai_feedback.issues || [] } }"
-          :loading="false"
-        />
-        <p
-          v-if="history.correction.reason"
-          class="text-sm text-slate-500"
-        >
-          {{ history.correction.reason }}
-        </p>
-        <ReviewRatingButtons
-          :options="history.rating_options"
-          :selected="history.attempt.rating || undefined"
-          :disabled="busy || !history.correction.allowed"
-          @rate="correct"
-        />
-        <button
-          v-if="error && write"
-          type="button"
-          class="text-sm underline"
-          :disabled="busy"
-          @click="correct(write.body.rating)"
-        >
-          重试保存更正
-        </button>
-      </template>
-      <p
-        v-else-if="!error"
-        role="status"
+            {{ history.correction.reason }}
+          </p>
+          <ReviewRatingButtons
+            :options="history.rating_options"
+            :selected="history.attempt.rating || undefined"
+            :disabled="busy || !history.correction.allowed"
+            @rate="correct"
+          />
+        </template>
+      </SentencePracticeCard>
+      <ReviewPracticeCard
+        v-else
+        :is-flipped="true"
+        class="mx-auto"
       >
-        正在读取这次作答…
-      </p>
-    </div>
+        <template #back>
+          <ReviewCardBack :back-snapshot="wordAnswer" />
+          <PracticeFields
+            v-if="Object.keys(wordMedia).length"
+            :fields="wordMedia"
+          />
+        </template>
+        <template #actions>
+          <p
+            v-if="history.correction.reason"
+            class="mb-2 text-sm text-slate-500"
+          >
+            {{ history.correction.reason }}
+          </p>
+          <ReviewRatingButtons
+            :options="history.rating_options"
+            :selected="history.attempt.rating || undefined"
+            :disabled="busy || !history.correction.allowed"
+            @rate="correct"
+          />
+        </template>
+      </ReviewPracticeCard>
+      <button
+        v-if="error && write"
+        type="button"
+        class="mt-2 shrink-0 text-sm underline"
+        :disabled="busy"
+        @click="correct(write.body.rating)"
+      >
+        重试保存更正
+      </button>
+    </template>
+    <p
+      v-else-if="!error"
+      role="status"
+    >
+      正在读取这次作答…
+    </p>
   </section>
 </template>

@@ -16,6 +16,7 @@ const recorder = useRecorder()
 const audioUrl = ref<string | null>(null)
 const audioError = ref(false)
 const savedRecordingUrl = ref<string | null>(null)
+const recordingError = ref(false)
 const player = useAudioPlayer()
 const realtime = useRealtimeAsr()
 const recordingBusy = ref(false)
@@ -38,6 +39,7 @@ watch(notes, value => {
 })
 const retelling = computed(() => props.card.card_template_key === 'sentence_retelling')
 let generation = 0
+let recordingGeneration = 0
 let disposed = false
 async function loadAudio() {
   const request = ++generation
@@ -53,16 +55,22 @@ async function loadAudio() {
 watch(() => `${props.card.id}:${props.card.front.reference_audio || ''}:${props.card.back.reference_audio || ''}`, () => {
   void loadAudio()
 }, { immediate: true })
-watch(() => props.attempt?.media_asset_id, async id => {
-  const request = generation
+async function loadRecording() {
+  const request = ++recordingGeneration
   savedRecordingUrl.value = null
+  recordingError.value = false
+  const id = props.attempt?.media_asset_id
   if (!id || recorder.audioUrl.value) return
   try {
     const { data } = await reviewHttp.get<{ url: string }>(`/media-assets/${id}/url`)
-    if (request === generation) savedRecordingUrl.value = data.url
-  } catch { audioError.value = true }
-}, { immediate: true })
-onBeforeUnmount(() => { disposed = true; generation++; player.stop(); realtime.reset() })
+    if (request === recordingGeneration) savedRecordingUrl.value = data.url
+  } catch { if (request === recordingGeneration) recordingError.value = true }
+}
+watch(() => props.attempt?.media_asset_id, () => { void loadRecording() }, { immediate: true })
+async function retryAudio() {
+  await Promise.all([loadAudio(), loadRecording()])
+}
+onBeforeUnmount(() => { disposed = true; generation++; recordingGeneration++; player.stop(); realtime.reset() })
 watch(() => props.isFlipped, flipped => { if (flipped) player.stop() })
 function playReference() {
   // Replaying the reference must not leave the previous take's transcript on screen.
@@ -152,14 +160,14 @@ function flipRecording() {
     </template>
     <template #front-status>
       <p
-        v-if="audioError"
+        v-if="audioError || recordingError"
         role="alert"
         class="mt-2 text-sm text-amber-700"
       >
         音频加载失败 <button
           type="button"
           class="underline"
-          @click="loadAudio"
+          @click="retryAudio"
         >
           重试
         </button>
@@ -174,12 +182,27 @@ function flipRecording() {
     </template>
     <template #processing>
       <p
-        v-if="attempt && ['pending', 'processing', 'failed'].includes(attempt.asr_status)"
-        role="status"
-        class="text-xs text-slate-500"
+        v-if="audioError || recordingError"
+        role="alert"
+        class="text-sm text-amber-700"
       >
-        转写：{{ attempt.asr_status === 'failed' ? '处理失败，录音已保留' : '等待处理' }}
+        音频加载失败 <button
+          type="button"
+          class="underline"
+          @click="retryAudio"
+        >
+          重试
+        </button>
       </p>
+      <slot name="processing">
+        <p
+          v-if="attempt && ['pending', 'processing', 'failed'].includes(attempt.asr_status)"
+          role="status"
+          class="text-xs text-slate-500"
+        >
+          转写：{{ attempt.asr_status === 'failed' ? '处理失败，录音已保留' : '等待处理' }}
+        </p>
+      </slot>
     </template>
     <template #rating>
       <slot name="rating">
