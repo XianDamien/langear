@@ -32,9 +32,9 @@ def contents_for(messages):
             if parts:
                 contents.append(types.Content(role='model', parts=parts))
         elif role == 'toolResult':
-            contents.append(types.Content(role='user', parts=[types.Part.from_function_response(
+            contents.append(types.Content(role='user', parts=[types.Part(function_response=types.FunctionResponse(
                 name=calls.get(message['toolCallId'], message.get('toolName', 'unknown')),
-                response={'result': content, 'is_error': message.get('isError', False)}, id=message['toolCallId'])]))
+                response={'result': content, 'is_error': message.get('isError', False)}, id=message['toolCallId']))]))
     return contents
 
 
