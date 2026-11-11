@@ -2,12 +2,42 @@
 import base64
 import json
 from uuid import uuid4
+import httpx
 from google import genai
 from google.genai import types
 from core.coach import MAX_CONTEXT_BYTES
 from core.coach_prompt import SYSTEM, TOOLS
 from core.config import get_settings
 from core.errors import DomainError
+
+
+class _RelayEventStream(httpx.SyncByteStream):
+    """Remove SSE comments before google-genai 1.68 parses stream lines."""
+
+    def __init__(self, response):
+        self.response = httpx.Response(response.status_code, headers=response.headers, stream=response.stream)
+
+    def __iter__(self):
+        pending = b''
+        for chunk in self.response.iter_bytes():
+            pending += chunk
+            while bytes([10]) in pending:
+                line, pending = pending.split(bytes([10]), 1)
+                if not line.startswith(b':'):
+                    yield line + bytes([10])
+        if pending and not pending.startswith(b':'):
+            yield pending
+
+    def close(self):
+        self.response.close()
+
+
+def _filter_relay_comments(response):
+    if response.headers.get('content-type', '').split(';', 1)[0].strip() == 'text/event-stream':
+        response.stream = _RelayEventStream(response)
+        # The wrapper yields decoded bytes, so HTTPX must not decode them twice.
+        response.headers.pop('content-encoding', None)
+        response.headers.pop('content-length', None)
 
 
 def contents_for(messages):
@@ -52,6 +82,7 @@ def stream_model(snapshot, context):
                'retry_options': types.HttpRetryOptions(attempts=1)}
     if settings.gemini_base_url:
         options['base_url'] = settings.gemini_base_url
+        options['client_args'] = {'event_hooks': {'response': [_filter_relay_comments]}}
     client = genai.Client(api_key=settings.gemini_api_key.get_secret_value(), http_options=types.HttpOptions(**options))
     content, usage, response_model = [], {}, settings.gemini_model_id
     try:

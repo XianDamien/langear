@@ -1,3 +1,4 @@
+import pytest
 from core.review import QUEUES
 from core_tests.test_review import make_note, queue, next_card, flip, rate
 
@@ -339,3 +340,42 @@ def test_new_attempt_blocks_older_rating_and_foreign_collection_cannot_read_sess
     assert client.get(path + '/history').status_code == 404
     assert client.post('/api/v1/study-sessions/' + session_id + '/coach/executions',
         json={'text': '查看记录'}, headers={'Idempotency-Key': str(uuid7())}).status_code == 404
+
+
+@pytest.mark.parametrize('compressed', [False, True])
+def test_official_sdk_stream_ignores_relay_heartbeat_comments(monkeypatch, compressed):
+    import httpx
+    from core import coach_gemini
+    from core.config import get_settings
+    from google import genai
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(get_settings(), 'gemini_api_key', SecretStr('test-only'))
+    monkeypatch.setattr(get_settings(), 'gemini_base_url', 'https://relay.example.test')
+    sdk_client = genai.Client
+    observed = []
+
+    class Stream(httpx.SyncByteStream):
+        def __iter__(self):
+            import gzip
+            body = b': ping' + bytes([13, 10, 13, 10]) + b'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Practice the original sentence."}]}}],"modelVersion":"gemini-test"}' + bytes([10, 10])
+            payload = gzip.compress(body) if compressed else body
+            yield payload[:4]
+            yield payload[4:]
+
+    def respond(request):
+        observed.append(request)
+        return httpx.Response(200, headers={'Content-Type': 'text/event-stream', **({'Content-Encoding': 'gzip'} if compressed else {})}, stream=Stream())
+
+    def client(**kwargs):
+        options = kwargs['http_options'].model_copy(deep=True)
+        options.client_args = {**(options.client_args or {}), 'transport': httpx.MockTransport(respond)}
+        return sdk_client(**{**kwargs, 'http_options': options})
+
+    monkeypatch.setattr(coach_gemini.genai, 'Client', client)
+    events = list(coach_gemini.stream_model({'recent_feedback': []}, {'messages': [{'role': 'user', 'content': 'How should I practice?'}]}))
+    assert len(observed) == 1
+    assert observed[0].url.path.endswith(':streamGenerateContent')
+    assert [event['text'] for event in events if event['kind'] == 'delta'] == ['Practice the original sentence.']
+    assert events[-1]['kind'] == 'message'
+    assert events[-1]['model'] == 'gemini-test'
