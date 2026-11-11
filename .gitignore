@@ -45,3 +45,10 @@ backend/datasets/*
 
 # Local runtime artifacts
 backend/data/langear.db
+
+# Local scratch data and editor ignore config
+.tmp/
+.zcodeignore
+
+# Local personal documents
+/附件1：*.docx

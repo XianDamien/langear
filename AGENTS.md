@@ -2,13 +2,6 @@
 
 LanGear is an AI-assisted English retelling training app.
 
-## Subagent Constraint
-
-- Spawn subagents only when their output will materially affect the task
-- After spawning a subagent, do not finish or close out the task before its result returns and is evaluated, unless the user explicitly cancels the work
-- Do not create subagents just for appearance of parallelism
-- If a subagent is no longer needed, cancel or close it explicitly instead of letting it run pointlessly and waste tokens
-
 ## Worktree Documentation Policy
 
 - In feature worktrees, keep changes code-scoped unless the user explicitly asks for documentation edits
@@ -22,17 +15,9 @@ LanGear is an AI-assisted English retelling training app.
 - The title should include the main change points
 - Only commit task-related files unless explicitly asked otherwise
 
-## Current Development Workflow
-
-- Until the user changes this preference, develop, review, test, and commit in local task worktrees. The selected local worktree is the source of truth for ongoing work.
-- Use staging for backend runtime, integration checks, and release acceptance. Do not default to editing or committing application code in remote checkouts.
-- Before syncing local work to staging, inspect both checkouts for branch, commit, staged changes, and unstaged changes. Preserve unrelated remote work; do not automatically overwrite it or pull it into the local task.
-- When remote execution is needed, sync the intended local commit or task-scoped changes to an explicitly selected remote checkout and verify the runtime image or source mount. Syncing source alone does not switch an immutable release.
-- These instructions take precedence over older skill or workflow guidance that defaults to remote development. Keep the existing staging database isolation and release rules.
 
 ## Quickfire Backend Routing
 
-- In AI-Mark / Quickfire tasks, do not assume the backend code lives in the current frontend workspace by default
 - When the user mentions backend debugging, server logs, upload tracing, ASR results, grading results, batch data, OSS audio, NocoDB records, validation failures, or other production/backend investigation topics, use the `quickfire-server-debug` skill first
 - Skill path: `/Users/damien/.codex/skills/quickfire-server-debug/SKILL.md`
 
@@ -124,17 +109,6 @@ Use a single-context layout rooted at the repository root. See `docs/agents/doma
 - Use `Dialogue Session` for post-lesson scenario dialogue practice; do not treat it as a `Study Session`
 - In the first version, the default `Dialogue Entry Point` is the explicit button shown after all cards in a lesson are completed
 
-### Learner agents
-
-- Build learner-facing agents in this priority order:
-  - `P0`: shared foundations — multi-user context, business tools, card/lesson context assembly, Markdown RAG, citations/jump targets
-  - `P1`: Q&A / summary agent — lesson/card answering, lesson summary, fixed pronunciation follow-up resource
-  - `P2`: dialogue agent — end-to-end scenario conversation after lesson completion
-  - `P3`: unified card system + AI card mutations
-- Keep `P0` and `P1` as the first executable slice unless the user explicitly reprioritizes
-- The Q&A agent must answer from current card context, current lesson feedback history, and internal knowledge-base snippets before relying on general model priors
-- External follow-up resources are currently restricted to the single approved Bilibili pronunciation link recorded in `docs/plans/2026-05-01-adk-coach-agent-todo.md`
-
 ### Tech stack skills
 
 When working in this repo, prefer these local Codex skills under `~/.codex/skills`:
@@ -148,25 +122,7 @@ When working in this repo, prefer these local Codex skills under `~/.codex/skill
 - `~/.codex/skills/unocss/SKILL.md`
 - `~/.codex/skills/pnpm/SKILL.md`
 
-## Documentation Files
-
-- `README.md` is the primary entry for run commands, environment setup, and current developer workflow
-- `PRD_BASELINE.md` is the fast alignment baseline for current product and integration behavior
-- `PRD.md` is the detailed product and implementation source document
-- `docs/prd_versions/README.md` defines the PRD versioning and mirror workflow
-- `docs/standards/worktree-dev-delivery.md` defines the worktree delivery and merge workflow
-
 ## Key Files
 
 - `AGENTS.md`
 - `README.md`
-- `PRD.md`
-- `PRD_BASELINE.md`
-- `frontend/package.json`
-- `frontend/vite.config.ts`
-- `backend/pyproject.toml`
-- `backend/app/main.py`
-- `backend/app/config.py`
-- `backend/app/adapters/asr_adapter.py`
-- `backend/app/adapters/gemini_adapter.py`
-- `scripts/prd_version_manager.py`

@@ -139,7 +139,7 @@ const RESOURCE_MESSAGES: Record<string, string> = {
   DECK_SCOPE_INVALID: '默认牌组范围只能包含你拥有的牌组。',
   DECK_HIERARCHY_CYCLE: '牌组不能成为自己的上级。',
   LIBRARY_IMPORT_CONFLICT: '我的课程里已有同名或同来源冲突的牌组，请先改名或删除后重试。',
-  LIBRARY_READ_ONLY: '共享题库是只读的，请先加入我的课程再修改。',
+  LIBRARY_READ_ONLY: '课程资源是只读的，请先加入我的课程再修改。',
   DELETION_IMPACT_CHANGED: '课程内容已变化，请重新确认删除范围。',
 }
 

@@ -99,7 +99,7 @@ async function confirmRemoval() {
     await deleteDeck(pending.deckId, pending.preview.confirmation_token)
     removal.value = null
     await decksStore.load()
-    ElMessage.success('个人副本已删除，共享题库内容未受影响')
+    ElMessage.success('个人副本已删除，共享课程内容未受影响')
   } catch (cause) {
     // A changed impact invalidates the signed token; fetch a fresh preview so
     // the learner sees the new scope instead of retrying a stale confirmation.
@@ -185,14 +185,14 @@ async function handleContentChanged() {
       class="border-2 border-dashed border-slate-200 p-8 text-center"
     >
       <p class="mb-4 text-slate-500">
-        你还没有加入任何课程。去题库资源挑选一些牌组吧。
+        你还没有加入任何课程。去课程资源挑选一些课程吧。
       </p>
       <RetroButton
         variant="primary"
         size="sm"
         @click="router.push('/library')"
       >
-        去题库资源添加课程
+        去课程资源添加课程
       </RetroButton>
     </div>
 
@@ -232,7 +232,7 @@ async function handleContentChanged() {
             removal.preview.impact.notes_deleted
           }} 条内容、{{ removal.preview.impact.cards_deleted }} 张卡片和 {{
             removal.preview.impact.attempts_deleted
-          }} 条复习记录。共享题库不受影响，之后仍可重新加入。
+          }} 条复习记录。共享课程不受影响，之后仍可重新加入。
         </p>
         <p
           v-if="removalError"

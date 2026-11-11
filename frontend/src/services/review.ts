@@ -59,7 +59,7 @@ export function reviewErrorCode(error: unknown): string | undefined {
 export function reviewError(error: unknown): string {
   const code = reviewErrorCode(error)
   const messages: Record<string, string> = {
-    LEGACY_LESSON_NOT_IMPORTED: '该课程尚未迁入复习牌组，请先在题库中选择已迁移的课程。',
+    LEGACY_LESSON_NOT_IMPORTED: '该课程尚未迁入复习牌组，请先在课程资源中选择已迁移的课程。',
     PENDING_REVIEW_OUTSIDE_SCOPE: '另一个课程或练习类型有尚未评分的作答，请先完成该作答。',
     QUEUE_EXPIRED: '复习队列已更新，请恢复队列后继续。',
     CARD_SCHEDULE_CONFLICT: '这张卡片的进度已变化，请恢复队列后继续。',

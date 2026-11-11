@@ -12,7 +12,7 @@ test('真实 Review：五种卡片、评分、幂等重试、刷新、撤销、�
   await page.getByRole('button', { name: '创建并登录' }).click()
   await expect(page).toHaveURL(/\/dashboard$/)
   await page.goto('/library')
-  await expect(page.getByRole('heading', { name: '题库资源', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '课程资源', exact: true })).toBeVisible()
   const api = async (method: string, path: string, body?: unknown) => page.evaluate(async ({ method, path, body }) => {
     const csrf = await fetch('/api/content/v1/auth/csrf').then(r => r.json())
     const response = await fetch('/api/content/v1' + path, { method, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf.csrf_token }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })

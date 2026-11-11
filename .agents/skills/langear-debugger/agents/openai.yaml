@@ -1,0 +1,5 @@
+interface:
+  display_name: "LanGear Debugger"
+  short_description: "Debug LanGear backend, databases, and runtime routing"
+policy:
+  allow_implicit_invocation: true

@@ -112,9 +112,9 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
           :icon="ArrowLeft"
           class="shrink-0 whitespace-nowrap text-slate-500"
           :disabled="busy"
-          @click="router.push('/library')"
+          @click="router.push({ name: 'MyCourses' })"
         >
-          返回题库
+          返回我的课程
         </RetroButton>
         <h1 class="truncate text-sm font-semibold text-slate-800 sm:text-base">
           {{ deck?.name || '复习' }}
@@ -215,7 +215,7 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
         data-testid="review-empty"
       >
         <p v-if="state.empty_reason === 'no_cards'">
-          这个牌组没有选中的可学卡片，请返回题库选择卡片。
+          这个牌组没有选中的可学卡片，请先在课程资源中选择卡片。
         </p>
         <p v-else-if="state.empty_reason === 'waiting'">
           当前卡片已完成，下一张将在 {{ dueLabel }} 到期。

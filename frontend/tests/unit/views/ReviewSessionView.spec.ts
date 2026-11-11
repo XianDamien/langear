@@ -25,6 +25,7 @@ async function start(path = `/review/${deckA}?practice=1`) {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/review/:deckId', component: ReviewSessionView },
     { path: '/library', component: { template: '<div>Library</div>' } },
+    { path: '/my-courses', name: 'MyCourses', component: { template: '<div>My Courses</div>' } },
   ] })
   await router.push(path)
   const wrapper = mount(ReviewSessionView, { global: { plugins: [router] } })
@@ -61,6 +62,12 @@ beforeEach(() => {
   })
 })
 describe('server-backed review', () => {
+  it('returns to my courses from the practice header', async () => {
+    const { wrapper, router, click } = await start()
+    await click('返回我的课程')
+    expect(router.currentRoute.value.name).toBe('MyCourses')
+    wrapper.unmount()
+  })
   it('acknowledges rating immediately and distinguishes saving from loading the next card', async () => {
     const { wrapper, click } = await start()
     await click('显示答案')

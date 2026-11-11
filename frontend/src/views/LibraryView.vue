@@ -92,7 +92,7 @@ async function handleToggleMembership(deckId: string) {
   <div class="animate-fadeIn">
     <header class="mb-6 flex flex-wrap items-center justify-between gap-4">
       <h2 class="text-3xl font-bold uppercase text-brand-accent">
-        题库资源
+        课程资源
       </h2>
       <p class="text-sm text-slate-500">
         浏览共享课程内容；加入时会复制整套子课程，学习记录从零开始。
@@ -124,7 +124,7 @@ async function handleToggleMembership(deckId: string) {
       v-else-if="!libraryTree.length"
       class="border-2 border-dashed border-slate-200 p-8 text-center text-slate-500"
     >
-      共享题库暂时没有课程。
+      课程资源暂时没有可加入的课程。
     </div>
 
     <div
