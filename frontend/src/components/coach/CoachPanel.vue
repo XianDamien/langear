@@ -193,7 +193,10 @@ onBeforeUnmount(() => { disposed = true; generation++; connection?.abort(); clea
         class="space-y-2 rounded-md p-2 text-sm"
         :class="message.kind === 'user' ? 'ml-6 bg-slate-50' : ''"
       >
-        <CoachContent :events="messageEvents(message.details, message.text)" />
+        <CoachContent
+          :events="messageEvents(message.details, message.text)"
+          :markdown="message.kind !== 'user'"
+        />
         <button
           v-for="reference in message.references"
           :key="reference.attempt_id"

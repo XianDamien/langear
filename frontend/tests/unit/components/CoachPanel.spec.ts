@@ -77,3 +77,61 @@ it('restores text and tool activity in their original event order', async () => 
   expect(wrapper.findAll('details')).toHaveLength(1)
   wrapper.unmount()
 })
+
+it('renders saved coach Markdown with semantic formatting and safe links after reopening', async () => {
+  const text = [
+    '### 下一步练习', '', '**重点**：练习 *过去时* 和 `came`。', '',
+    '1. 先完整听一句。', '2. 再录音。', '', '> I came home.', '',
+    '| 原形 | 过去式 |', '| --- | --- |', '| come | came |', '',
+    '```text', '<script>alert(1)</script>', '```', '',
+    '[参考](https://example.com/grammar)', '[危险](javascript:alert(1))',
+    '<img src=x onerror=alert(1)>',
+  ].join('\n')
+  vi.mocked(coreHttp.get).mockResolvedValue({ data: { session_id: 'session', executions: [], ended_at: null, messages: [
+    { id: 'question', kind: 'user', text: '**这是用户原文**', references: [], details: {} },
+    { id: 'answer', kind: 'assistant', text, references: [], details: {} },
+  ] } })
+  const wrapper = mount(CoachPanel, { props: { sessionId: 'session', completed: false } })
+  await flushPromises()
+  expect(wrapper.get('h3').text()).toBe('下一步练习')
+  expect(wrapper.get('.coach-markdown strong').text()).toBe('重点')
+  expect(wrapper.get('em').text()).toBe('过去时')
+  expect(wrapper.findAll('ol > li')).toHaveLength(2)
+  expect(wrapper.get('blockquote').text()).toBe('I came home.')
+  expect(wrapper.get('table').text()).toContain('come')
+  expect(wrapper.get('pre code').text()).toContain('<script>')
+  expect(wrapper.get('a').attributes()).toMatchObject({ href: 'https://example.com/grammar', target: '_blank', rel: 'noopener noreferrer' })
+  expect(wrapper.find('a[href^="javascript:"]').exists()).toBe(false)
+  expect(wrapper.find('script,img').exists()).toBe(false)
+  expect(wrapper.text()).toContain('**这是用户原文**')
+  wrapper.unmount()
+})
+
+it('renders Markdown across streamed text deltas while the answer is arriving', async () => {
+  vi.mocked(coreHttp.get).mockResolvedValue({ data: { session_id: 'session', messages: [], ended_at: null, executions: [
+    { id: 'run', status: 'running', generation: 1 },
+  ] } })
+  let stream!: ReadableStreamDefaultController<Uint8Array>
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new ReadableStream<Uint8Array>({
+    start(controller) { stream = controller },
+  }))))
+  const wrapper = mount(CoachPanel, { props: { sessionId: 'session', completed: false } })
+  await flushPromises()
+  await wrapper.get('[data-testid="coach-toggle"]').trigger('click')
+  const delta = (sequence: number, text: string) => stream.enqueue(new TextEncoder().encode(
+    'event: message\ndata: ' + JSON.stringify({ sequence, generation: 1, kind: 'text_delta', data: { text } }) + '\n\n',
+  ))
+  delta(1, '### 练习建议\n\n**先')
+  await flushPromises()
+  expect(wrapper.get('h3').text()).toBe('练习建议')
+  expect(wrapper.text()).toContain('**先')
+  delta(2, '听一句**，再录音。\n\n- 完整复述')
+  await flushPromises()
+  expect(wrapper.get('.coach-markdown strong').text()).toBe('先听一句')
+  expect(wrapper.get('ul > li').text()).toBe('完整复述')
+  expect(wrapper.text()).not.toContain('**先')
+  wrapper.unmount()
+  stream.enqueue(new TextEncoder().encode('event: status\ndata: {"status":"succeeded"}\n\n'))
+  stream.close()
+  await flushPromises()
+})
