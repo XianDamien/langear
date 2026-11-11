@@ -25,6 +25,11 @@ function submitText() {
   sendText(reply.value)
   reply.value = ''
 }
+function replyKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  submitText()
+}
 watch(session, () => { evidence.value = undefined })
 const busy = computed(() => ['preparing', 'connecting', 'thinking', 'reviewing'].includes(status.value))
 const talking = computed(() => ['ready', 'recording', 'speaking', 'thinking', 'connecting'].includes(status.value))
@@ -223,6 +228,7 @@ onUnmounted(() => previousFocus?.focus())
             :disabled="status !== 'ready'"
             class="w-full rounded-md border border-slate-200 bg-brand-dark px-3 py-2 text-sm outline-brand-accent"
             placeholder="用英语简短回答…"
+            @keydown="replyKeydown"
           />
           <RetroButton
             type="submit"

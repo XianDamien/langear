@@ -28,6 +28,21 @@ it('keeps a draft and its Attempt binding across collapse and card changes', asy
   wrapper.unmount()
 })
 
+it('sends the draft on Enter and keeps Shift+Enter for newlines', async () => {
+  const wrapper = mount(CoachPanel, { props: { sessionId: 'session', attemptId: 'attempt-one', completed: false } })
+  await flushPromises()
+  await wrapper.get('[data-testid="coach-toggle"]').trigger('click')
+  const textarea = wrapper.get('textarea')
+  await textarea.setValue('为什么用过去时？')
+  await textarea.trigger('keydown', { key: 'Enter', shiftKey: true })
+  expect(coreHttp.post).not.toHaveBeenCalled()
+  await textarea.trigger('keydown', { key: 'Enter' })
+  await flushPromises()
+  expect(vi.mocked(coreHttp.post).mock.calls[0]?.[0]).toBe('/study-sessions/session/coach/executions')
+  expect(vi.mocked(coreHttp.post).mock.calls[0]?.[1]).toMatchObject({ text: '为什么用过去时？' })
+  wrapper.unmount()
+})
+
 it('keeps a newly edited question while the previous submit resolves', async () => {
   const wrapper = mount(CoachPanel, { props: { sessionId: 'session', attemptId: 'attempt-one', completed: false } })
   await flushPromises()

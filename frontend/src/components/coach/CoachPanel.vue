@@ -31,6 +31,11 @@ function edit(value: string) {
   if (!value && !pending.value) target.value = undefined
   persist()
 }
+function draftKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  void send()
+}
 async function refresh() {
   const request = generation
   try {
@@ -259,6 +264,7 @@ onBeforeUnmount(() => { disposed = true; generation++; connection?.abort(); clea
         placeholder="输入问题……"
         class="w-full resize-none rounded border border-slate-200 p-2 text-sm"
         @input="edit(($event.target as HTMLTextAreaElement).value)"
+        @keydown="draftKeydown"
       />
       <div class="flex items-center justify-between gap-2 text-xs">
         <button
