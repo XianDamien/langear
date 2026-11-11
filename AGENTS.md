@@ -59,17 +59,28 @@ skills/
 
 - Frontend dev: `cd frontend && pnpm dev` (default port `3002`)
 - Frontend E2E: `cd frontend && pnpm test:e2e`
-- Backend dev: edit in the local task worktree; use staging Compose at `/home/kemove/langear/dev/compose/docker-compose.yml` for remote execution when needed. Verify the selected source mount and dev/release mode before syncing; hot reload applies only in dev mode.
+- Backend dev: develop in a Git-tracked checkout on the staging server and run the existing Compose stack at `/home/kemove/langear/dev/compose/docker-compose.yml`. Verify its source mount, branch/commit, and dev/release mode; hot reload applies only in dev mode.
 - Backend tests: on staging, use `/home/kemove/langear/dev/compose/test-backend.sh` with pytest arguments to isolate the test database and external credentials.
 
 ## Server Access
 
 - Production: `ssh langear-prod`; repo `/srv/langear/prod/repo`, Compose `/srv/langear/prod/compose/docker-compose.yml`, env `/srv/langear/prod/env/backend.env`.
-- Staging backend runtime: `ssh zhaohui-staging-server` over the existing FRP SSH gateway (`8.159.139.145:20224`); repo `/home/kemove/langear/dev/repo`, Compose `/home/kemove/langear/dev/compose/docker-compose.yml`. Application development defaults to local worktrees.
-- New dev starts from the deployed prod commit and uses an independent PostgreSQL copy. Do not use the live production database for development.
+- Staging backend runtime: `ssh zhaohui-staging-server` over the existing FRP SSH gateway (`8.159.139.145:20224`); Git checkout `/home/kemove/langear/dev/repo`, Compose `/home/kemove/langear/dev/compose/docker-compose.yml`. Backend development defaults to this server Git checkout; frontend development may use local worktrees.
+- Reuse the existing persistent staging development PostgreSQL database, which is separate from production. Starting a new feature must not create or refresh a database copy. Provisioning a new development environment is a separately authorized operation; never use the live production database for development.
 - Public dev preview: `https://8.159.139.145:7145` (IP:port, no domain required); it serves the staging frontend and API through FRP. The IP certificate is self-signed. Local `pnpm dev` proxies `/api` directly to this FRP origin; no extra SSH tunnel is needed. `18004` is an optional private staging tunnel; `18000` is the historical production tunnel and requires explicit `LANGEAR_ALLOW_PROD_PROXY=1` to select.
 - `/srv/langear/dev/repo` and `dev.langear.cn` are legacy routes, not the active backend development entry. Do not assume the domain serves the static assets deployed on prod: its DNS still points to `lanproject-dev`.
 - Use the `langear-backend-prod` skill (display name: LanGear Backend Debugger) for environment routing, investigation, and remote backend work. See `docs/operations/dev-prod-workflow.md` for the current workflow.
+
+## Backend Development and Database Policy
+
+- Run backend development on the staging server by default. Use the existing staging Compose stack and its stable API entry; local frontend development may continue on port 3002.
+- Backend source must live in a Git-tracked checkout on the server, normally `/home/kemove/langear/dev/repo`. Make backend changes there and track them in commits. An explicitly selected server Git worktree is allowed when needed; do not create an untracked feature-specific source copy with `cp`, `scp`, or `rsync`.
+- Verify the runtime source mount, branch/commit, and dev/release mode before making or running changes. In dev mode, mount the selected Git checkout directly; immutable acceptance releases must use an image built from a recorded commit.
+- Reuse the existing development backend and development PostgreSQL database for ordinary feature work. Do not create a separate backend stack, database, database container, data volume, or restored database copy for each feature. A feature branch or worktree does not authorize a new environment or database.
+- Do not automatically copy or refresh production/staging data when starting a task. A new persistent environment, database clone, reset, refresh, or replacement requires an explicit user request describing that operation; a general request to implement or test a feature is not authorization.
+- Keep development and production databases separate. Never connect development code to the live production database. Existing development data must be preserved; apply reviewed migrations instead of rebuilding or reseeding the database to accommodate a feature.
+- Automated tests may use disposable, isolated test databases through the existing test runner. They must never clear or replace the persistent development database.
+- Coordinate changes to the shared backend checkout and runtime. Inspect dirty files and active work before switching branches or source mounts; do not disrupt another task. Report the selected source checkout, commit, and environment when changing the runtime.
 
 ## Release Rules
 
