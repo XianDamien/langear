@@ -1,0 +1,22 @@
+# Shared staging Pi service. Reuses the existing backend and database.
+name: langear-staging-agent
+services:
+  agent:
+    image: ${LANGEAR_AGENT_IMAGE:?select the verified dependency image}
+    container_name: langear-dialogue-agent
+    working_dir: /app
+    user: node
+    command: [pnpm, dev]
+    env_file: ["${LANGEAR_AGENT_ENV_FILE:?select the shared staging agent env}"]
+    volumes:
+      - ../dialogue-agent:/app
+      - /app/node_modules
+    networks:
+      review-storage:
+        aliases: [langear-dialogue-agent]
+    restart: unless-stopped
+    mem_limit: 768m
+networks:
+  review-storage:
+    external: true
+    name: langear-staging-review
