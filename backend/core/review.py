@@ -29,6 +29,7 @@ from core.models import (
     Note,
     ProcessingOutbox,
     ReviewReceipt,
+    StudySession,
 )
 from core.scheduling import (
     DEFAULT_SCHEDULING,
@@ -52,6 +53,7 @@ class RuntimeQueue:
     day: int
     config_stamp: str
     expires_at: datetime
+    study_session_id: UUID | None = None
     started_at: datetime | None = None
     current: UUID | None = None
     token: UUID | None = None
@@ -160,6 +162,8 @@ class ReviewService(ContentService):
             or q.config_stamp != self.stamp()
         ):
             conflict("QUEUE_EXPIRED")
+        if q.study_session_id and self.repo.get(StudySession, q.study_session_id).ended_at is not None:
+            conflict('QUEUE_EXPIRED')
         return q
 
     def restore_buried(self):
@@ -256,6 +260,8 @@ class ReviewService(ContentService):
         config = effective(self.collection, root.id, self.decks)
         cards = self.in_scope(scope)
         order = ordered(cards, self.collection, config, self.now, self.decks)
+        from core.study_sessions import resume
+        study = resume(self.db, self.collection, scope)
         q = RuntimeQueue(
             uuid7(),
             scope,
@@ -263,6 +269,7 @@ class ReviewService(ContentService):
             self.day,
             self.stamp(),
             self.now + timedelta(hours=2),
+            study_session_id=study.id,
             started_at=self.now,
         )
         if attempt:
@@ -270,6 +277,7 @@ class ReviewService(ContentService):
         QUEUES[self.collection.id] = q
         return {
             "queue_id": q.id,
+            "study_session_id": q.study_session_id,
             "scope": q.scope,
             **self.counts(q),
             "current": self.next(q.id) if attempt else None,
@@ -398,6 +406,7 @@ class ReviewService(ContentService):
             front["front"] = pending.front_snapshot
             return {
                 "queue_id": q.id,
+                "study_session_id": q.study_session_id,
                 "review_token": q.token,
                 "card": front,
                 **self.flipped(pending),
@@ -411,6 +420,7 @@ class ReviewService(ContentService):
         card = self.repo.get(Card, q.current) if q.current else None
         return {
             "queue_id": q.id,
+            "study_session_id": q.study_session_id,
             "review_token": q.token,
             "card": self.front(card) if card else None,
             **self.counts(q, scoped_cards=scoped_cards, eligible_cards=candidates),
@@ -438,6 +448,9 @@ class ReviewService(ContentService):
                 "id",
                 "card_id",
                 "review_token",
+                "study_session_id",
+                "rating_revision",
+                "created_at",
                 "note_snapshot",
                 "front_snapshot",
                 "back_snapshot",
@@ -549,6 +562,8 @@ class ReviewService(ContentService):
             template = self.db.get(CardTemplate, card.card_template_id)
             attempt = Attempt(
                 collection_id=self.collection.id,
+                study_session_id=q.study_session_id,
+                practice_deck_id=card.original_deck_id or card.deck_id,
                 card_id=card.id,
                 note_id=card.note_id,
                 card_template_id=card.card_template_id,
@@ -630,6 +645,9 @@ class ReviewService(ContentService):
         before = {name: deepcopy(getattr(card, name)) for name in SCHEDULE_FIELDS}
         changed = []
         config = self.config(card)
+        attempt.schedule_before = jsonable_encoder(before)
+        attempt.scheduling_snapshot = deepcopy(config)
+        attempt.rating_revision += 1
         state = schedule(card, body.rating, self.now, self.collection, config)
         for name, value in state.items():
             setattr(card, name, value)
@@ -808,3 +826,11 @@ class ReviewService(ContentService):
         cards = self.in_scope({"deck_id": deck_id, "include_descendants": True})
         return {"cards": [{**self.front(card), "queue": card.queue}
                           for card in cards if card.queue in ("suspended", "buried_user", "buried_sibling")]}
+
+    def history(self, attempt_id):
+        from core.rating_correction import history
+        return history(self, attempt_id)
+
+    def correct_rating(self, attempt_id, body, key):
+        from core.rating_correction import correct
+        return correct(self, attempt_id, body, key)

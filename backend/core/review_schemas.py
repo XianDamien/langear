@@ -82,3 +82,8 @@ class SchedulingPatch(Body):
             elif key == "sibling_burying" and type(value) is not bool:
                 raise ValueError("Expected boolean")
         return values
+
+
+class CorrectRating(Rate):
+    expected_rating: Literal['again', 'hard', 'good', 'easy']
+    rating_revision: int = Field(ge=0)

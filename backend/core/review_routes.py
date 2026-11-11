@@ -11,7 +11,7 @@ from core import auth
 from core.db import get_engine
 from core.models import Collection
 from core.review import QUEUES, RUNTIME_LOCK, ReviewService
-from core.review_schemas import Flip, QueueCreate, Rate, ScheduleAction, SchedulingPatch
+from core.review_schemas import CorrectRating, Flip, QueueCreate, Rate, ScheduleAction, SchedulingPatch
 
 router = APIRouter(prefix="/api/v1")
 Identity = Annotated[Collection, Depends(auth.identity)]
@@ -107,3 +107,13 @@ def deck_counts(collection: Identity):
 @router.get("/review/paused-cards")
 def paused_cards(deck_id: UUID, collection: Identity):
     return transact(collection, "paused_cards", deck_id)
+
+
+@router.get('/attempts/{attempt_id}/history')
+def historical_attempt(attempt_id: UUID, collection: Identity):
+    return transact(collection, 'history', attempt_id)
+
+
+@router.put('/attempts/{attempt_id}/rating-correction')
+def correct_rating(attempt_id: UUID, body: CorrectRating, key: IdempotencyKey, collection: Identity):
+    return transact(collection, 'correct_rating', attempt_id, body, key)

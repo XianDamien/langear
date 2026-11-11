@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import CoachPanel from '@/components/coach/CoachPanel.vue'
+import AttemptHistory from '@/components/coach/AttemptHistory.vue'
+import type { AttemptReference } from '@/services/coach'
 import DialogueModal from '@/components/dialogue/DialogueModal.vue'
 import { dialogueApi, type DialogueEntry } from '@/services/dialogue'
 import { ArrowLeft, Undo2 } from 'lucide-vue-next'
@@ -21,6 +24,7 @@ import { templateLabels, type ResourceDeck } from '@/services/content'
 import { reviewHttp, type ReviewTemplate } from '@/services/review'
 import { isUuid } from '@/services/api/settings'
 
+const historical = ref<string>()
 const showPaused = ref(false)
 const showPracticeOptions = ref(false)
 const practiceDeck = ref<{ id: string; name: string }>()
@@ -29,7 +33,13 @@ const dialogueEntry = ref<DialogueEntry>()
 void dialogueApi.available().then(value => { dialogueAvailable.value = value === true }).catch(() => {})
 const route = useRoute()
 const router = useRouter()
-const { completedRound, deck, state, card: current, flipped, loading, busy, actionStatus, error, needsRecovery, pendingReview, practiceTemplate, uploadProgress, load, flip, rate, undo, schedule, retry, retryProcessing } = useReviewSession()
+const { completedRound, deck, state, card: current, flipped, loading, busy, actionStatus, error, needsRecovery, pendingReview, practiceTemplate, uploadProgress, load, flip, rate, undo, schedule, retry, retryProcessing, refreshCurrent } = useReviewSession()
+function openHistory(reference: AttemptReference) { historical.value = reference.attempt_id }
+async function returnFromCorrection() {
+  historical.value = undefined
+  await refreshCurrent()
+}
+
 const isVocabulary = computed(() => current.value?.card_template_key.startsWith('vocabulary_'))
 const wordAnswer = computed(() => ({
   english: current.value?.back.word || '', chinese: current.value?.back.meaning,
@@ -159,7 +169,14 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
         :review-remaining="state.review_remaining"
       />
     </header>
+    <AttemptHistory
+      v-if="historical"
+      :attempt-id="historical"
+      @close="historical = undefined"
+      @corrected="returnFromCorrection"
+    />
     <main
+      v-show="!historical"
       class="mx-auto flex w-full flex-1 flex-col items-center px-4 py-4"
       :class="isVocabulary || !current ? 'justify-center sm:max-w-3xl' : 'min-h-0 max-w-6xl'"
     >
@@ -320,6 +337,14 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
         </ReviewPracticeCard>
       </div>
     </main>
+    <CoachPanel
+      v-if="state?.study_session_id && (practiceTemplate === 'sentence_retelling' || current?.card_template_key === 'sentence_retelling')"
+      :session-id="state.study_session_id"
+      :attempt-id="historical || state.attempt?.id"
+      :completed="!current"
+      @reference="openHistory"
+      @new-round="loadEntry"
+    />
     <DialogueModal
       v-if="dialogueEntry"
       :key="dialogueEntry.entry_key"

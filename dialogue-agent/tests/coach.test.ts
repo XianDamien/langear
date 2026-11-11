@@ -1,0 +1,39 @@
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { expect, it } from 'vitest'
+import { createCoachRunner } from '../src/coach.js'
+
+it('Pi sends real tool results to the Python Gemini bridge on every model turn', async () => {
+  const requests: { path: string; body: any }[] = []
+  const backend = createServer(async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const body = raw ? JSON.parse(raw) : {}
+    requests.push({ path: req.url!, body })
+    if (req.headers['x-coach-capability'] !== 'execution-secret') { res.writeHead(403).end(); return }
+    if (req.url?.endsWith('/context')) res.end(JSON.stringify({ system_prompt: 'Use evidence. Submit via respond.',
+      question: '解释这个错误', intent: 'question', history: [], snapshot: { recent_feedback: [{ feedback: { summary: '过去时' } }] } }))
+    else if (req.url?.endsWith('/tool')) res.end(JSON.stringify({ records: [{ attempt_id: 'a1', feedback: { summary: '过去时' } }], next_offset: null, total: 1 }))
+    else {
+      const second = body.context.messages.some((m: any) => m.role === 'toolResult')
+      const part = second
+        ? { type: 'toolCall', id: 'answer', name: 'respond', arguments: { text: 'came 表示过去。', attempt_ids: ['a1'], is_summary: false } }
+        : { type: 'toolCall', id: 'read', name: 'list_session_records', arguments: { offset: 0, limit: 10 }, thoughtSignature: 'c2ln' }
+      res.end(JSON.stringify({ kind: 'message', content: [part], model: 'gemini-3.8-flash', usage: {} }) + '\n')
+    }
+  }).listen(0, '127.0.0.1')
+  await once(backend, 'listening')
+  const address = backend.address() as { port: number }
+  const events: { kind: string; data: any }[] = []
+  try {
+    const result = await createCoachRunner()({ execution_id: 'run1', capability: 'execution-secret', callback_url: 'http://127.0.0.1:' + address.port },
+      event => { events.push(event) }, new AbortController().signal)
+    expect(result.text).toBe('came 表示过去。')
+    expect(events.filter(e => e.kind === 'tool_start').map(e => e.data.name)).toEqual(['list_session_records'])
+    expect(events.find(e => e.kind === 'tool_end')?.data.status).toBe('completed')
+    const calls = requests.filter(r => r.path.endsWith('/model'))
+    expect(calls).toHaveLength(2)
+    expect(calls[1]!.body.context.messages.find((m: any) => m.role === 'toolResult').content[0].text).toContain('过去时')
+    expect(calls[1]!.body.context.messages.find((m: any) => m.role === 'assistant').content[0].thoughtSignature).toBe('c2ln')
+  } finally { backend.closeAllConnections(); backend.close() }
+})
