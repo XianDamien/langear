@@ -59,17 +59,24 @@ def accept_answer(db, run, answer):
     summary = answer.is_summary or run.intent == 'summary'
     all_ids = {v['attempt_id'] for v in run.snapshot['versions']}
     full = all_ids <= read_ids if summary else False
-    tool_events = list(db.scalars(select(CoachEvent).where(CoachEvent.execution_id == run.id, CoachEvent.kind.like('tool_%')).order_by(CoachEvent.sequence)))
+    content_events = [{'kind': e.kind, 'data': e.data} for e in db.scalars(select(CoachEvent).where(
+        CoachEvent.execution_id == run.id).order_by(CoachEvent.sequence))
+        if e.data.get('_generation') == run.generation and (e.kind == 'text_delta' or e.kind.startswith('tool_'))]
+    streamed = ''.join(e['data'].get('text', '') for e in content_events if e['kind'] == 'text_delta')
+    if not streamed.endswith(answer.text):
+        content_events.append({'kind': 'text_delta', 'data': {'text': answer.text}})
     details = {'execution_id': str(run.id), 'coverage': run.snapshot['coverage'],
                'is_summary': summary, 'complete': full,
                'analyzed_attempt_ids': sorted(read_ids | {r['attempt_id'] for r in run.snapshot['recent_feedback']}),
                'source_versions': run.snapshot['versions'], 'read_versions': run.snapshot.get('read_versions', {}),
                'model_requests': run.snapshot.get('model_requests', []), 'generation': run.generation,
-               'tool_events': [{'kind': e.kind, 'data': e.data} for e in tool_events if e.data.get('_generation') == run.generation]}
+               'tool_events': [e for e in content_events if e['kind'].startswith('tool_')],
+               'content_events': content_events}
     text = answer.text
     if summary:
         c = run.snapshot['coverage']
         text = f"{'本轮总结' if full else '部分总结'}：共 {c['total']} 次练习，已完成双音频评估 {c['completed_audio']}，待处理 {c['pending']}，失败 {c['failed']}。\n\n" + text
+        content_events.insert(0, {'kind': 'text_delta', 'data': {'text': text[:-len(answer.text)]}})
     source_key = 'answer:' + str(run.id)
     message = db.scalar(select(CoachMessage).where(CoachMessage.session_id == run.session_id,
                                                    CoachMessage.source_key == source_key))

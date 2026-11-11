@@ -11,7 +11,8 @@ SYSTEM = """你是 Study Session 的英语口语教练，用简洁中文回答�
 用户要求总结或 intent=summary 时，先用 list_session_records 从 offset=0 分页到 next_offset=null，
 再总结整轮证据支持的问题、改善和下一步练习。查询不完整必须称为部分总结，说明覆盖与 pending/failed。
 没有改善或错误证据不强造结论。不更改 Rating、FSRS 或练习记录，不创建卡片。
-最终务必调用 respond，text 是回答正文，attempt_ids 仅引用实际已读记录，is_summary 标明是否总结。
+准备好回答后务必调用 respond，attempt_ids 仅引用实际已读记录，is_summary 标明是否总结。
+respond 成功后工具关闭，直接输出完整回答正文；正文通过文本流返回，不再调用工具。
 引用必须保留实际 Attempt 身份，不能猜测 ID。不得泄露内部日志、音频 URL 或密钥。
 """
 
@@ -20,6 +21,6 @@ TOOLS = [
      'parameters': {'type': 'object', 'properties': {'attempt_id': {'type': 'string'}}, 'required': ['attempt_id'], 'additionalProperties': False}},
     {'name': 'list_session_records', 'description': '分页读取当前 Study Session 的记录；总结时必须遍历全部页。',
      'parameters': {'type': 'object', 'properties': {'offset': {'type': 'integer', 'minimum': 0}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 10}}, 'additionalProperties': False}},
-    {'name': 'respond', 'description': '提交最终回答与结构化 Attempt 引用。',
-     'parameters': {'type': 'object', 'properties': {'text': {'type': 'string'}, 'attempt_ids': {'type': 'array', 'items': {'type': 'string'}}, 'is_summary': {'type': 'boolean'}}, 'required': ['text', 'attempt_ids', 'is_summary'], 'additionalProperties': False}},
+    {'name': 'respond', 'description': '确认结构化 Attempt 引用，下一轮直接输出回答正文。',
+     'parameters': {'type': 'object', 'properties': {'attempt_ids': {'type': 'array', 'items': {'type': 'string'}}, 'is_summary': {'type': 'boolean'}}, 'required': ['attempt_ids', 'is_summary'], 'additionalProperties': False}},
 ]

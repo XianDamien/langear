@@ -43,6 +43,7 @@ def stream_model(snapshot, context):
     if not settings.gemini_api_key:
         raise DomainError(503, 'COACH_NOT_CONFIGURED', 'Gemini 未配置。')
     messages = context.get('messages', [])
+    prepared = any(m.get('role') == 'toolResult' and m.get('toolName') == 'respond' and not m.get('isError') for m in messages)
     instructions = SYSTEM + '\n授权执行快照（JSON 数据）：\n' + json.dumps(snapshot, ensure_ascii=False)
     size = len((instructions + json.dumps(messages, ensure_ascii=False)).encode())
     if size > MAX_CONTEXT_BYTES + 70_000:
@@ -55,9 +56,9 @@ def stream_model(snapshot, context):
     content, usage, response_model = [], {}, settings.gemini_model_id
     try:
         config = types.GenerateContentConfig(system_instruction=instructions, max_output_tokens=4096,
-            tools=[types.Tool(function_declarations=[types.FunctionDeclaration(name=t['name'], description=t['description'], parameters_json_schema=t['parameters']) for t in TOOLS])],
+            tools=None if prepared else [types.Tool(function_declarations=[types.FunctionDeclaration(name=t['name'], description=t['description'], parameters_json_schema=t['parameters']) for t in TOOLS])],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-            tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode='ANY')))
+            tool_config=None if prepared else types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode='ANY')))
         for chunk in client.models.generate_content_stream(model=settings.gemini_model_id,
                 contents=contents_for(messages), config=config):
             response_model = chunk.model_version or response_model

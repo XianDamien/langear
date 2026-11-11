@@ -29,6 +29,7 @@ async function loadRecording(attempt: ReviewAttempt, request: number) {
 watch(() => props.attemptId, async id => {
   const request = ++generation
   history.value = undefined
+  busy.value = false
   recordingUrl.value = undefined
   error.value = ''
   write.value = undefined
@@ -42,7 +43,7 @@ watch(() => props.attemptId, async id => {
 async function correct(rating: Rating) {
   const current = history.value
   if (busy.value || !current?.correction.allowed || current.attempt.rating === rating) return
-  write.value ||= { key: reviewKey(), body: { rating, expected_rating: current.attempt.rating,
+  if (write.value?.body.rating !== rating) write.value = { key: reviewKey(), body: { rating, expected_rating: current.attempt.rating,
     rating_revision: current.attempt.rating_revision, card_schedule_revision: current.card_schedule_revision } }
   const request = generation
   busy.value = true
@@ -56,10 +57,12 @@ async function correct(rating: Rating) {
 }
 async function retryFeedback() {
   if (!history.value) return
+  const request = generation
+  const id = props.attemptId
   try {
-    const { data } = await reviewHttp.post<ReviewAttempt>('/attempts/' + props.attemptId + '/retry', {}, { skipErrorMessage: true })
-    history.value.attempt = data
-  } catch (cause) { error.value = extractApiError(cause).message }
+    const { data } = await reviewHttp.post<ReviewAttempt>('/attempts/' + id + '/retry', {}, { skipErrorMessage: true })
+    if (request === generation && history.value) history.value.attempt = data
+  } catch (cause) { if (request === generation) error.value = extractApiError(cause).message }
 }
 </script>
 <template>

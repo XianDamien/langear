@@ -43,7 +43,7 @@ export function createCoachRunner(): CoachRun {
     const initial = await call('context')
     if (!initial.ok) throw new Error('Coach context unavailable')
     const saved = await initial.json() as { system_prompt: string; question: string; intent: string; history: { role: string; text: string }[] }
-    let answer: CoachOutput | undefined
+    let prepared: Omit<CoachOutput, 'text'> | undefined
     let turns = 0
     const model: Model<'google-generative-ai'> = { id: 'gemini-3.8-flash', name: 'Study Session coach',
       api: 'google-generative-ai', provider: 'langear-python-genai', baseUrl: callback.origin,
@@ -100,11 +100,11 @@ export function createCoachRunner(): CoachRun {
           const result = await response.json()
           return { content: [{ type: 'text', text: JSON.stringify(result) }], details: { total: result.total } }
         } },
-      { name: 'respond', label: '回答', description: 'Submit final answer with only authorized, read Attempt references.',
-        parameters: Type.Object({ text: Type.String({ minLength: 1, maxLength: 16000 }), attempt_ids: Type.Array(Type.String(), { maxItems: 100 }), is_summary: Type.Boolean() }, { additionalProperties: false }),
+      { name: 'respond', label: '回答', description: 'Prepare authorized references, then stream the answer in the following model turn.',
+        parameters: Type.Object({ attempt_ids: Type.Array(Type.String(), { maxItems: 100 }), is_summary: Type.Boolean() }, { additionalProperties: false }),
         execute: async (_id, args) => {
-          answer = args as CoachOutput
-          return { content: [{ type: 'text', text: '已生成回答。' }], details: {}, terminate: true }
+          prepared = args as Omit<CoachOutput, 'text'>
+          return { content: [{ type: 'text', text: '引用已保存，现在直接输出回答正文。' }], details: {} }
         } },
     ]
     const messages: Message[] = saved.history.map(m => m.role === 'user'
@@ -112,7 +112,7 @@ export function createCoachRunner(): CoachRun {
       : { role: 'assistant', content: [{ type: 'text', text: m.text }], api: model.api, provider: model.provider, model: model.id,
           usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: 'stop', timestamp: Date.now() })
     const agent = new Agent({ initialState: { model, tools, messages, systemPrompt: saved.system_prompt },
-      streamFn, toolExecution: 'sequential', shouldStopAfterTurn: () => ++turns >= 16 || !!answer })
+      streamFn, toolExecution: 'sequential', shouldStopAfterTurn: () => ++turns >= 16 })
     agent.subscribe(event => {
       if ('toolName' in event && event.toolName !== 'respond') {
         const labels: Record<string, string> = { get_attempt: '查看原句与本次反馈', list_session_records: '读取本轮练习记录' }
@@ -129,15 +129,12 @@ export function createCoachRunner(): CoachRun {
       signal.throwIfAborted()
       await agent.prompt(saved.question + (saved.intent === 'summary' ? '\n请总结本轮并完整读取本 session 的所有分页记录。' : ''))
       signal.throwIfAborted()
-      if (!answer) {
-        const final = agent.state.messages.at(-1)
-        if (final?.role === 'assistant' && final.stopReason === 'stop') {
-          const text = final.content.filter(part => part.type === 'text').map(part => part.text).join('')
-          if (text.trim()) answer = { text, attempt_ids: [], is_summary: saved.intent === 'summary' }
-        }
+      const final = agent.state.messages.at(-1)
+      if (prepared && final?.role === 'assistant' && final.stopReason === 'stop') {
+        const text = final.content.filter(part => part.type === 'text').map(part => part.text).join('')
+        if (text.trim()) return { ...prepared, text }
       }
-      if (!answer) throw new Error('Coach did not produce an answer')
-      return answer
+      throw new Error('Coach did not produce an answer')
     } finally { signal.removeEventListener('abort', abort) }
   }
 }

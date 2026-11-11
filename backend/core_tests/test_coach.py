@@ -20,6 +20,30 @@ def test_study_session_survives_queue_rebuild_and_ends_explicitly(client, accoun
     assert next_card(client, queue(client, account))["study_session_id"] != session_id
 
 
+def test_queue_filters_do_not_start_another_study_session(client, account):
+    make_note(client, account)
+    session_id = next_card(client, queue(client, account))['study_session_id']
+    rebuilt = client.post('/api/v1/review/queues', json={'scope': {'deck_id': account['deck_id'],
+        'include_descendants': False, 'exclude_imported': True,
+        'card_template_keys': ['vocabulary_english_to_chinese']}})
+    assert rebuilt.status_code == 200, rebuilt.text
+    assert next_card(client, rebuilt.json()['queue_id'])['study_session_id'] == session_id
+
+
+def test_deleting_a_practiced_deck_preserves_moved_card_history(client, account):
+    from core_tests.test_content_api import delete
+    item = make_note(client, account)
+    q = queue(client, account)
+    saved = flip(client, q, next_card(client, q)).json()
+    assert rate(client, q, saved).status_code == 200
+    destination = client.post('/api/v1/decks', json={'name': 'Keep my cards'}).json()['id']
+    assert client.put('/api/v1/cards/' + item['cards'][0]['id'] + '/deck', json={'deck_id': destination}).status_code == 200
+    assert delete(client, 'decks', account['deck_id'])['deleted'] is True
+    historical = client.get('/api/v1/attempts/' + saved['attempt']['id'] + '/history')
+    assert historical.status_code == 200, historical.text
+    assert historical.json()['attempt']['rating'] == 'good'
+
+
 def test_latest_rating_can_be_corrected_without_losing_current_answer(client, account):
     make_note(client, account)
     make_note(client, account, {'word': 'river', 'meaning': '河流'})
@@ -223,8 +247,14 @@ def test_summary_is_complete_only_after_every_session_page_is_read(client, accou
                 snapshot['read_attempt_ids'] = [saved['attempt']['id']]
                 current.snapshot = snapshot
         # A real HTTP transport boundary replaces the private Node service here.
-        return httpx.Response(200, text=__import__('json').dumps({'kind': 'result', 'data': {
-            'text': '练习已完成。', 'attempt_ids': [], 'is_summary': True}}) + '\n')
+        events = [
+            {'kind': 'text_delta', 'data': {'text': '正在检查。'}},
+            {'kind': 'tool_start', 'data': {'call_id': 'records', 'label': '读取记录', 'status': 'running'}},
+            {'kind': 'tool_end', 'data': {'call_id': 'records', 'label': '读取记录', 'status': 'completed'}},
+            {'kind': 'text_delta', 'data': {'text': '练习已完成。'}},
+            {'kind': 'result', 'data': {'text': '练习已完成。', 'attempt_ids': [], 'is_summary': True}},
+        ]
+        return httpx.Response(200, text=''.join(__import__('json').dumps(event) + '\n' for event in events))
     complete_pages = False
     original_client = httpx.AsyncClient
     monkeypatch.setattr(core.coach_runtime.httpx, 'AsyncClient', lambda **kwargs: original_client(transport=httpx.MockTransport(handler), **kwargs))
@@ -241,6 +271,8 @@ def test_summary_is_complete_only_after_every_session_page_is_read(client, accou
     answer = [m for m in view['messages'] if m['kind'] == 'assistant'][0]
     assert answer['details']['complete'] is False
     assert answer['text'].startswith('部分总结')
+    assert [e['kind'] for e in answer['details']['content_events']] == ['text_delta', 'text_delta', 'tool_start', 'tool_end', 'text_delta']
+    assert answer['details']['content_events'][-1]['data']['text'] == '练习已完成。'
     second = client.post(f'/api/v1/study-sessions/{session_id}/coach/executions',
         headers={'Idempotency-Key': str(uuid7())}, json={'text': '总结本轮', 'intent': 'summary'}).json()
     with Session(engine) as db, db.begin():
@@ -265,7 +297,9 @@ def test_summary_is_complete_only_after_every_session_page_is_read(client, accou
     assert answers[-1]['text'].startswith('本轮总结')
     events = client.get(f"/api/v1/coach/executions/{second['id']}/events?after=0")
     assert events.status_code == 200 and '本轮总结' in events.text
-    assert client.get(f"/api/v1/coach/executions/{second['id']}/events?after=1").text.count('本轮总结') == 0
+    last_sequence = max(int(line[4:]) for line in events.text.splitlines() if line.startswith('id: '))
+    replay = client.get(f"/api/v1/coach/executions/{second['id']}/events?after={last_sequence}").text
+    assert 'data: {"sequence"' not in replay
 
 
 def test_concurrent_rating_corrections_apply_once_and_keep_review_statistics(client, account):

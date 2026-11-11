@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { coachApi, followCoach, type AttemptReference, type CoachEvent, type CoachExecution, type CoachView } from '@/services/coach'
 import { reviewKey } from '@/services/review'
 import { extractApiError } from '@/services/coreApi'
+import CoachContent from './CoachContent.vue'
 const props = defineProps<{ sessionId: string; attemptId?: string; completed: boolean }>()
 const emit = defineEmits<{ reference: [value: AttemptReference]; newRound: [] }>()
 const open = ref(false)
@@ -19,17 +20,6 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let generation = 0
 let disposed = false
 const key = () => 'langear:coach-draft:' + props.sessionId
-const toolEvents = computed(() => {
-  const list: CoachEvent[] = []
-  for (const event of events.value) {
-    if (!event.kind.startsWith('tool_')) continue
-    const index = list.findIndex(e => e.data.call_id === event.data.call_id)
-    if (index < 0) list.push(event)
-    else list[index] = event
-  }
-  return list
-})
-const partial = computed(() => events.value.filter(e => e.kind === 'text_delta').map(e => e.data.text || '').join(''))
 const busy = computed(() => sending.value || ['pending', 'running'].includes(active.value?.status || ''))
 const streamVisible = computed(() => active.value && !view.value?.messages.some(m => m.kind === 'assistant' && m.details.execution_id === active.value?.id))
 function persist() {
@@ -134,15 +124,10 @@ async function finish() {
   try { await coachApi.finish(props.sessionId); await refresh() }
   catch (cause) { error.value = extractApiError(cause).message }
 }
-function savedTools(details: Record<string, unknown>) {
-  const values = (details.tool_events || []) as CoachEvent[]
-  const list: CoachEvent[] = []
-  for (const event of values) {
-    const index = list.findIndex(e => e.data.call_id === event.data.call_id)
-    if (index < 0) list.push(event)
-    else list[index] = event
-  }
-  return list
+function messageEvents(details: Record<string, unknown>, text: string): Pick<CoachEvent, 'kind' | 'data'>[] {
+  return details.content_events as CoachEvent[] || [
+    ...(details.tool_events as CoachEvent[] || []), { kind: 'text_delta', data: { text } },
+  ]
 }
 function poll() {
   timer = setTimeout(async () => { if (!disposed) { await refresh(); poll() } }, 5000)
@@ -208,19 +193,7 @@ onBeforeUnmount(() => { disposed = true; generation++; connection?.abort(); clea
         class="space-y-2 rounded-md p-2 text-sm"
         :class="message.kind === 'user' ? 'ml-6 bg-slate-50' : ''"
       >
-        <details
-          v-for="tool in savedTools(message.details)"
-          :key="tool.data.call_id"
-          class="text-xs text-slate-500"
-        >
-          <summary class="cursor-pointer">
-            › {{ tool.data.label }} · {{ tool.data.status === 'completed' ? '完成' : '失败' }}
-          </summary>
-          <p>{{ tool.data.summary }}</p>
-        </details>
-        <p class="whitespace-pre-wrap break-words">
-          {{ message.text }}
-        </p>
+        <CoachContent :events="messageEvents(message.details, message.text)" />
         <button
           v-for="reference in message.references"
           :key="reference.attempt_id"
@@ -235,24 +208,7 @@ onBeforeUnmount(() => { disposed = true; generation++; connection?.abort(); clea
         v-if="streamVisible"
         class="space-y-2 text-sm"
       >
-        <details
-          v-for="event in toolEvents"
-          :key="event.data.call_id"
-          class="text-slate-500"
-        >
-          <summary class="cursor-pointer">
-            › {{ event.data.label }} · {{ event.data.status === 'completed' ? '完成' : event.data.status === 'failed' ? '失败' : '进行中' }}
-          </summary>
-          <p class="mt-1 text-xs">
-            {{ event.data.summary || '正在读取授权证据。' }}
-          </p>
-        </details>
-        <p
-          v-if="partial"
-          class="whitespace-pre-wrap"
-        >
-          {{ partial }}
-        </p>
+        <CoachContent :events="events" />
         <p
           v-if="busy"
           class="text-xs text-slate-400"

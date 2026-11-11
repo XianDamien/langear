@@ -1,6 +1,5 @@
 """Stable practice ownership, independent of disposable Review Queues."""
 from hashlib import sha256
-import json
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from core.models import Attempt, StudySession, utcnow
@@ -9,7 +8,7 @@ from core.errors import DomainError
 
 def resume(db, collection, scope):
     normalized = jsonable_encoder(scope)
-    key = sha256(json.dumps(normalized, sort_keys=True).encode()).hexdigest()
+    key = sha256(str(scope['deck_id']).encode()).hexdigest()
     session = db.scalar(select(StudySession).where(StudySession.collection_id == collection.id,
         StudySession.scope_key == key, StudySession.ended_at.is_(None)))
     if session is None:

@@ -59,3 +59,21 @@ it('keeps a concurrent draft bound to its original Attempt when the first send s
   expect(wrapper.text()).toContain('讨论已绑定作答')
   wrapper.unmount()
 })
+
+it('restores text and tool activity in their original event order', async () => {
+  vi.mocked(coreHttp.get).mockResolvedValue({ data: { session_id: 'session', executions: [], ended_at: null, messages: [{
+    id: 'answer', kind: 'assistant', text: '先分析。再解释。', references: [], details: { content_events: [
+      { kind: 'text_delta', data: { text: '先分析。' } },
+      { kind: 'tool_start', data: { call_id: 'read', label: '读取证据', status: 'running' } },
+      { kind: 'tool_end', data: { call_id: 'read', label: '读取证据', status: 'completed', summary: '已读取' } },
+      { kind: 'text_delta', data: { text: '再解释。' } },
+    ] },
+  }] } })
+  const wrapper = mount(CoachPanel, { props: { sessionId: 'session', completed: false } })
+  await flushPromises()
+  const content = wrapper.get('[aria-live="polite"]').text()
+  expect(content.indexOf('先分析。')).toBeLessThan(content.indexOf('读取证据'))
+  expect(content.indexOf('读取证据')).toBeLessThan(content.indexOf('再解释。'))
+  expect(wrapper.findAll('details')).toHaveLength(1)
+  wrapper.unmount()
+})
