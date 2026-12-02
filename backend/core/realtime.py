@@ -56,11 +56,13 @@ async def forward_events(websocket, session_id, event_queue):
         payload = event.get("message") or {}
         message_type = payload.get("type")
         if message_type == "conversation.item.input_audio_transcription.text":
-            text = str(payload.get("text") or "").strip()
+            # DashScope sends the stable prefix in text and the provisional suffix in stash.
+            prefix = str(payload.get("text") or "")
+            suffix = str(payload.get("stash") or "")
+            text = (prefix + suffix).strip()
             if text:
                 store.update_partial_text(session_id, text)
                 await websocket.send_json({"type": "transcript.partial", "text": text})
-            await websocket.send_json(payload)
             continue
         if message_type == "conversation.item.input_audio_transcription.completed":
             transcript = str(payload.get("transcript") or "").strip()
