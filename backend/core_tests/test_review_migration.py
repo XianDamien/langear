@@ -339,3 +339,40 @@ def test_review_socket_streams_dashscope_unstable_text_and_finalizes(client, acc
         })
         assert saved.status_code == 200
         assert saved.json()["attempt"]["asr_result"]["text"] == "Hello world."
+
+
+def test_realtime_authentication_does_not_block_event_loop(monkeypatch):
+    import asyncio
+    from threading import Event
+    from unittest.mock import AsyncMock
+
+    from core import realtime
+    from core.errors import DomainError
+
+    checking_identity = Event()
+    release_identity = Event()
+    resumed = []
+
+    def wait_for_identity(request, db):
+        checking_identity.set()
+        resumed.append(release_identity.wait(timeout=2))
+        raise DomainError(401, "UNAUTHENTICATED", "Authentication required.")
+
+    monkeypatch.setattr(realtime.auth, "identity", wait_for_identity)
+    socket = AsyncMock()
+    socket.scope = {
+        "type": "websocket",
+        "headers": [(b"origin", b"http://localhost:3002")],
+    }
+
+    async def check():
+        task = asyncio.create_task(realtime.realtime_asr(socket, uuid4()))
+        try:
+            assert await asyncio.to_thread(checking_identity.wait, 2)
+        finally:
+            release_identity.set()
+            await task
+
+    asyncio.run(check())
+    assert resumed == [True]
+    socket.close.assert_awaited_once_with(code=1008)

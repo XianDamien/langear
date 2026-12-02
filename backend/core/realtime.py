@@ -91,24 +91,28 @@ async def forward_events(websocket, session_id, event_queue):
         await websocket.send_json(payload)
 
 
+def authorize_recording(request: Request, card_id: UUID) -> tuple[int, UUID]:
+    auth.require_origin(request)
+    with Session(get_engine()) as db, db.begin():
+        collection = auth.identity(request, db)
+        card = db.get(Card, card_id)
+        template = db.get(CardTemplate, card.card_template_id) if card else None
+        if (
+            card is None
+            or card.collection_id != collection.id
+            or template.key != "sentence_retelling"
+        ):
+            raise DomainError(404, "NOT_FOUND", "Card not found.")
+        return collection.id.int, card.deck_id
+
+
 @router.websocket("/asr/ws")
 async def realtime_asr(websocket: WebSocket, card_id: UUID):
     scope = {**websocket.scope, "type": "http", "method": "GET"}
     request = Request(scope)
     try:
-        auth.require_origin(request)
-        with Session(get_engine()) as db, db.begin():
-            collection = auth.identity(request, db)
-            card = db.get(Card, card_id)
-            template = db.get(CardTemplate, card.card_template_id) if card else None
-            if (
-                card is None
-                or card.collection_id != collection.id
-                or template.key != "sentence_retelling"
-            ):
-                raise DomainError(404, "NOT_FOUND", "Card not found.")
-            owner = collection.id.int
-            deck_id = card.deck_id
+        # Login-session writes can wait on a concurrent HTTP request.
+        owner, deck_id = await asyncio.to_thread(authorize_recording, request, card_id)
     except DomainError:
         await websocket.close(code=1008)
         return
