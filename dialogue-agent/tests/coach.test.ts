@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { expect, it } from 'vitest'
 import { createCoachRunner } from '../src/coach.js'
 
-it.each(['list_session_records', 'create_card_draft', 'edit_card_draft'])('Pi forwards %s results to the Python Gemini bridge', async (toolName) => {
+it.each(['list_session_records', 'create_card_draft', 'edit_card_draft', 'create_deck_draft', 'create_cards_draft'])('Pi forwards %s results to the Python Gemini bridge', async (toolName) => {
   const requests: { path: string; body: any }[] = []
   const draftTool = toolName !== 'list_session_records'
   const args = draftTool ? { fields: { word: 'home' } } : { offset: 0, limit: 10 }

@@ -10,7 +10,8 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from core.coach import CoachService, MAX_CONTEXT_BYTES, reference
-from core.coach_cards import card_tool
+from core.coach_cards import CARD_BATCH_TOOL, card_tool, propose_card_batch
+from core.coach_decks import DECK_DRAFT_TOOL, propose_deck_draft
 from core.coach_prompt import CARD_TOOL_NAMES
 from core.coach_schemas import CoachAnswer
 from core.config import get_settings
@@ -74,8 +75,9 @@ def accept_answer(db, run, answer):
                'model_requests': run.snapshot.get('model_requests', []), 'generation': run.generation,
                'tool_events': [e for e in content_events if e['kind'].startswith('tool_')],
                'content_events': content_events}
-    if draft := run.snapshot.get('card_draft'):
-        details['card_draft'] = draft
+    for key in ('card_draft', 'deck_draft', 'card_batch_draft'):
+        if draft := run.snapshot.get(key):
+            details[key] = draft
     text = answer.text
     if summary:
         c = run.snapshot['coverage']
@@ -94,10 +96,22 @@ def accept_answer(db, run, answer):
 
 
 def tool_call(db, run, service, name, args):
-    if name in CARD_TOOL_NAMES:
+    if name in CARD_TOOL_NAMES or name in (DECK_DRAFT_TOOL, CARD_BATCH_TOOL):
         if run.intent != 'question':
-            raise DomainError(422, 'COACH_CARD_DRAFT_INVALID', '总结本轮时不能生成卡片草稿。')
-        return card_tool(run, service, name, args)
+            raise DomainError(422, 'COACH_DRAFT_INVALID', '总结本轮时不能生成草稿。')
+        if name == DECK_DRAFT_TOOL:
+            result = propose_deck_draft(run, service, args)
+            draft_key = 'deck_draft'
+        elif name == CARD_BATCH_TOOL:
+            result = propose_card_batch(run, service, args)
+            draft_key = 'card_batch_draft'
+        else:
+            result = card_tool(run, service, name, args)
+            draft_key = 'card_draft' if name != 'get_card_for_edit' else None
+        if draft_key:
+            run.snapshot = {key: value for key, value in run.snapshot.items()
+                            if key not in ('card_draft', 'deck_draft', 'card_batch_draft') or key == draft_key}
+        return result
     if name == 'get_attempt':
         if set(args) != {'attempt_id'}:
             raise DomainError(422, 'INVALID_COACH_TOOL', '无效查询参数。')

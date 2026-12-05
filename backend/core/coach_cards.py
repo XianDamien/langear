@@ -1,14 +1,18 @@
 """Coach tools propose text changes. The authenticated save applies one confirmed draft."""
+from typing import Literal
 from uuid import UUID
 
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 from sqlalchemy import func, select
 
+from core.coach_decks import DeckDraft, DeckName, create_draft_deck, deck_draft, resolve_deck
 from core.coach_schemas import CoachCardCreate, CoachCardFields
 from core.content import ContentService, present
 from core.errors import DomainError, missing
 from core.models import Attempt, Card, CardTemplate, CoachMessage, Note
-from core.schemas import NoteCreate, NoteUpdate
+from core.schemas import Body, NoteCreate, NoteUpdate
+
+CARD_BATCH_TOOL = 'create_cards_draft'
 
 SUPPORTED_TEMPLATES = {
     'vocabulary_english_to_chinese', 'vocabulary_chinese_to_english', 'sentence_translation',
@@ -24,6 +28,63 @@ def text_fields(content, note_type_id, values):
     if values.keys() - allowed:
         raise invalid('只能修改该卡片支持的文本字段。')
     return {key: value.strip() for key, value in values.items()}
+
+
+class CardBatchDraft(Body):
+    cards: list[CoachCardCreate] = Field(min_length=1, max_length=20)
+    destination: Literal['current', 'existing', 'new']
+    deck_path: list[DeckName] = Field(default_factory=list, max_length=20)
+    new_deck: DeckDraft | None = None
+
+
+def new_card_fields(content, body):
+    note_type = content.note_type('sentence' if body.template_key == 'sentence_translation' else 'vocabulary')
+    template = next(t for t in content.templates_for(note_type.id) if t.key == body.template_key)
+    fields = text_fields(content, note_type.id, body.fields)
+    content.validate_fields(note_type.id, fields)
+    if any(not present(fields.get(key)) for key in template.required_fields):
+        raise invalid('草稿缺少该卡片类型的必填字段。')
+    return {'template_key': template.key, 'note_type_key': note_type.key, 'fields': fields}
+
+
+def propose_card_batch(run, service, arguments):
+    content = ContentService(service.db, service.collection)
+    try:
+        body = CardBatchDraft.model_validate(arguments)
+    except ValidationError:
+        raise invalid('请提供 1 到 20 张有效卡片和保存位置。') from None
+
+    new_deck = None
+    deck_id = None
+    if body.destination == 'new' and body.new_deck and not body.deck_path:
+        new_deck = deck_draft(content, body.new_deck)
+        deck_path = [*new_deck['parent_path'], new_deck['name']]
+    elif body.destination == 'existing' and body.deck_path and not body.new_deck:
+        deck_id, deck_path = resolve_deck(content, body.deck_path)
+    elif body.destination == 'current' and not body.deck_path and not body.new_deck:
+        deck_id = service.session(run.session_id).deck_id
+        deck_path = [content.repo.standard_deck(deck_id).name]
+    else:
+        raise invalid('请明确使用当前牌组、指定已有牌组，或新建一个牌组。')
+
+    cards = [new_card_fields(content, card) for card in body.cards]
+    draft = {'cards': cards, 'deck_path': deck_path, 'deck_id': str(deck_id) if deck_id else None,
+             'new_deck': new_deck}
+    run.snapshot = {**run.snapshot, 'card_batch_draft': draft}
+    return {'cards': cards, 'deck_path': deck_path, 'new_deck': bool(new_deck)}
+
+
+def save_card_batch(content, draft):
+    if draft['new_deck']:
+        deck_id = create_draft_deck(content, draft['new_deck'])['id']
+    else:
+        deck_id = UUID(draft['deck_id'])
+    card_ids = []
+    for card in draft['cards']:
+        result = content.create_note(NoteCreate(deck_id=deck_id, note_type_key=card['note_type_key'],
+            card_template_key=card['template_key'], fields=card['fields']))
+        card_ids.extend(str(item['id']) for item in result['cards'])
+    return {'deck_id': str(deck_id), 'card_ids': card_ids}
 
 
 def editable_card(run, service, content):
@@ -47,14 +108,8 @@ def card_tool(run, service, name, args):
     try:
         if name == 'create_card_draft':
             body = CoachCardCreate.model_validate(args)
-            note_type = content.note_type('sentence' if body.template_key == 'sentence_translation' else 'vocabulary')
-            template = next(t for t in content.templates_for(note_type.id) if t.key == body.template_key)
-            fields = text_fields(content, note_type.id, body.fields)
-            content.validate_fields(note_type.id, fields)
-            if any(not present(fields.get(key)) for key in template.required_fields):
-                raise invalid('草稿缺少该卡片类型的必填字段。')
-            draft = {'kind': 'create', 'template_key': template.key, 'note_type_key': note_type.key,
-                     'fields': fields, 'deck_id': str(service.session(run.session_id).deck_id)}
+            draft = {'kind': 'create', **new_card_fields(content, body),
+                     'deck_id': str(service.session(run.session_id).deck_id)}
         else:
             note, template, before = editable_card(run, service, content)
             if name == 'get_card_for_edit':

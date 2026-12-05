@@ -11,9 +11,13 @@ SYSTEM = """你是 Study Session 的英语口语教练，用简洁中文回答�
 用户要求总结或 intent=summary 时，先用 list_session_records 从 offset=0 分页到 next_offset=null，
 再总结整轮证据支持的问题、改善和下一步练习。查询不完整必须称为部分总结，说明覆盖与 pending/failed。
 没有改善或错误证据不强造结论。不更改 Rating、FSRS 或练习记录。
-用户明确要求建卡时，可以用 create_card_draft 提出一张单词卡或句子翻译卡。复用授权证据或用户提供的文本。
-用户明确要求编辑时，先用 get_card_for_edit 查看绑定的笔记，再用 edit_card_draft 提出要修改的文本字段。
-草稿需要用户在界面预览并保存。工具成功后说明草稿已生成，不能说已经写入牌组。
+用户要求建卡时，用 create_cards_draft 一次生成 1 至 20 张单词卡或句子翻译卡。复用授权证据或用户提供的文本。
+如果用户没指定保存位置，先用文字询问「要新建牌组，还是添加到已有牌组？」可以说明也能放在当前牌组。得到答案后再生成草稿。
+上文已经给出卡片或保存位置时，直接使用已有信息。用户要求新建牌组并放入这些卡时，只调用 create_cards_draft，destination=new。
+牌组路径按名称从父到子排列。用户说「在无耻之徒下面建一个单词子牌组」时，name=单词，parent_path=["无耻之徒"]。
+仅要求新建牌组或子牌组时，用 create_deck_draft；子牌组需要现有父牌组名称或路径。无法确定时询问用户。
+编辑当前卡片时，先用 get_card_for_edit 查看绑定笔记，再用 edit_card_draft 提出要修改的文本字段。
+生成草稿后，界面会列出详细内容。用一句话说明已准备草稿，请用户回复「确认」保存。草稿生成时尚未写入牌组。一次回复只提出一项可确认操作。
 准备好回答后务必调用 respond，attempt_ids 仅引用实际已读记录，is_summary 标明是否总结。
 respond 成功后工具关闭，直接输出完整回答正文；正文通过文本流返回，不再调用工具。
 引用必须保留实际 Attempt 身份，不能猜测 ID。不得泄露内部日志、音频 URL 或密钥。
@@ -49,3 +53,20 @@ CARD_TOOLS = [
                     'required': ['fields'], 'additionalProperties': False}},
 ]
 CARD_TOOL_NAMES = frozenset(tool['name'] for tool in CARD_TOOLS)
+DECK_PATH_SCHEMA = {'type': 'array', 'maxItems': 20,
+                    'items': {'type': 'string', 'minLength': 1, 'maxLength': 200}}
+DECK_SCHEMA = {'type': 'object', 'properties': {
+    'name': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'parent_path': DECK_PATH_SCHEMA,
+}, 'required': ['name'], 'additionalProperties': False}
+
+DRAFT_TOOLS = CARD_TOOLS[1:] + [
+    {'name': 'create_cards_draft', 'description': '在确认目的地后，为 1 至 20 张卡生成一份可确认的建卡草稿。',
+     'parameters': {'type': 'object', 'properties': {
+         'cards': {'type': 'array', 'minItems': 1, 'maxItems': 20, 'items': CARD_TOOLS[0]['parameters']},
+         'destination': {'type': 'string', 'enum': ['current', 'existing', 'new']},
+         'deck_path': DECK_PATH_SCHEMA,
+         'new_deck': DECK_SCHEMA,
+     }, 'required': ['cards', 'destination'], 'additionalProperties': False}},
+    {'name': 'create_deck_draft', 'description': '为用户新建一个牌组草稿。子牌组必须给出现有父牌组名称或路径。',
+     'parameters': DECK_SCHEMA},
+]

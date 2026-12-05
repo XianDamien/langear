@@ -184,12 +184,13 @@ class ContentService:
             "source_metadata": deck.source_metadata or {},
         }
 
-    def create_deck(self, body):
+    def create_deck(self, body, *, in_my_courses=False):
         self.repo.lock()
         if body.parent_id:
             self.repo.standard_deck(body.parent_id)
         deck = Deck(
-            collection_id=self.collection.id, name=body.name, parent_id=body.parent_id
+            collection_id=self.collection.id, name=body.name, parent_id=body.parent_id,
+            in_my_courses=in_my_courses,
         )
         self.db.add(deck)
         self.db.flush()

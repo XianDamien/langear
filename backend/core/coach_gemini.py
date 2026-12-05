@@ -6,7 +6,7 @@ import httpx
 from google import genai
 from google.genai import types
 from core.coach import MAX_CONTEXT_BYTES
-from core.coach_prompt import CARD_TOOLS, SYSTEM, TOOLS
+from core.coach_prompt import DRAFT_TOOLS, SYSTEM, TOOLS
 from core.config import get_settings
 from core.errors import DomainError
 
@@ -86,7 +86,7 @@ def stream_model(snapshot, context):
     client = genai.Client(api_key=settings.gemini_api_key.get_secret_value(), http_options=types.HttpOptions(**options))
     # Runtime and backend may roll independently. Advertise only draft tools supported by this Pi run.
     available = {tool['name'] for tool in context.get('tools', [])}
-    registered = TOOLS + [tool for tool in CARD_TOOLS if tool['name'] in available]
+    registered = TOOLS + [tool for tool in DRAFT_TOOLS if tool['name'] in available]
     content, usage, response_model = [], {}, settings.gemini_model_id
     try:
         config = types.GenerateContentConfig(system_instruction=instructions, max_output_tokens=4096,

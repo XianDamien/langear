@@ -12,11 +12,13 @@ from sqlalchemy.orm import Session
 
 from core import coach_runtime as runtime
 from core.coach import CoachService
-from core.coach_cards import save_card_draft
+from core.coach_cards import save_card_batch, save_card_draft
+from core.coach_decks import save_deck_draft
 from core.coach_schemas import CoachCardSave, CoachQuestion
+from core.content import ContentService
 from core.db import get_engine
 from core.errors import DomainError
-from core.models import CoachEvent, CoachExecution, StudySession
+from core.models import CoachEvent, CoachExecution, CoachMessage, StudySession
 from core.review import ReviewService
 from core.review_routes import Identity, IdempotencyKey
 from core.schemas import Body
@@ -51,6 +53,40 @@ def create_execution(session_id: UUID, body: CoachQuestion, key: IdempotencyKey,
 def save_coach_card_draft(message_id: UUID, body: CoachCardSave, collection: Identity):
     with Session(get_engine(), expire_on_commit=False) as db, db.begin():
         return save_card_draft(db, collection, message_id, body)
+
+
+@router.post('/coach/messages/{message_id}/confirm')
+def confirm_coach_draft(message_id: UUID, collection: Identity):
+    with Session(get_engine(), expire_on_commit=False) as db, db.begin():
+        service = CoachService(db, collection)
+        service.repo.lock()
+        message = service.repo.get(CoachMessage, message_id)
+        if message.kind != 'assistant':
+            raise DomainError(422, 'COACH_DRAFT_MISSING', '没有可确认的草稿。')
+        if receipt := message.details.get('draft_confirmation'):
+            return receipt
+
+        latest = db.scalar(select(CoachMessage.id).where(CoachMessage.session_id == message.session_id,
+            CoachMessage.collection_id == collection.id, CoachMessage.kind == 'assistant')
+            .order_by(CoachMessage.created_at.desc(), CoachMessage.id.desc()).limit(1))
+        if latest != message.id:
+            raise DomainError(409, 'COACH_DRAFT_SUPERSEDED', '请确认教练最新给出的草稿。')
+        service.expire_runs(message.session_id)
+        pending = db.scalar(select(CoachExecution.id).where(CoachExecution.session_id == message.session_id,
+            CoachExecution.status.in_(['pending', 'running'])).limit(1))
+        if pending:
+            raise DomainError(409, 'COACH_BUSY', '请等待教练回复后再确认。')
+
+        if batch := message.details.get('card_batch_draft'):
+            receipt = save_card_batch(ContentService(db, collection), batch)
+        elif message.details.get('deck_draft'):
+            receipt = save_deck_draft(db, collection, message_id)
+        elif card := message.details.get('card_draft'):
+            receipt = save_card_draft(db, collection, message_id, CoachCardSave(fields=card['fields']))
+        else:
+            raise DomainError(422, 'COACH_DRAFT_MISSING', '没有可确认的草稿。')
+        message.details = {**message.details, 'draft_confirmation': receipt}
+        return receipt
 
 
 @router.post('/coach/executions/{execution_id}/run')
@@ -142,17 +178,24 @@ Capability = Annotated[str, Header(alias='X-Coach-Capability')]
 
 @router.get('/internal/coach/{execution_id}/context')
 def internal_context(execution_id: UUID, token: Capability):
-    from core.coach_prompt import CARD_TOOLS, SYSTEM, TOOLS
-    from core.models import CoachMessage
+    from core.coach_prompt import DRAFT_TOOLS, SYSTEM, TOOLS
     with Session(get_engine()) as db, db.begin():
         run, service = runtime.authorize(db, execution_id, token)
         messages = list(db.scalars(select(CoachMessage).where(CoachMessage.session_id == run.session_id,
             CoachMessage.kind.in_(['user', 'assistant']), CoachMessage.created_at < run.created_at)
             .order_by(CoachMessage.created_at.desc()).limit(20)))
-        history = [{'role': 'user' if m.kind == 'user' else 'assistant', 'text': m.text} for m in reversed(messages)]
+        history = []
+        for message in reversed(messages):
+            text = message.text
+            draft_data = {key: message.details[key] for key in
+                          ('card_draft', 'card_batch_draft', 'deck_draft', 'draft_confirmation')
+                          if key in message.details}
+            if draft_data:
+                text += '\n界面显示的草稿和保存记录：' + json.dumps(draft_data, ensure_ascii=False)
+            history.append({'role': 'user' if message.kind == 'user' else 'assistant', 'text': text})
         while len(json.dumps(history, ensure_ascii=False).encode()) > 16_000:
             history.pop(0)
-        tools = TOOLS + CARD_TOOLS if run.intent == 'question' else TOOLS
+        tools = TOOLS + DRAFT_TOOLS if run.intent == 'question' else TOOLS
         return {'system_prompt': SYSTEM, 'tools': tools, 'question': run.question, 'intent': run.intent,
                 'history': history, 'snapshot': run.snapshot}
 

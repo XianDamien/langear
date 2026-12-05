@@ -113,6 +113,8 @@ export function createCoachRunner(): CoachRun {
       create_card_draft: '生成新卡草稿',
       get_card_for_edit: '读取当前卡片',
       edit_card_draft: '生成编辑草稿',
+      create_deck_draft: '生成牌组草稿',
+      create_cards_draft: '生成建卡草稿',
     }
     for (const { name, description, parameters } of saved.tools || []) {
       if (!Object.hasOwn(draftToolLabels, name)) continue

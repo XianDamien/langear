@@ -86,14 +86,14 @@ def test_edit_requires_read_and_preserves_other_fields(client, account, engine, 
         response = client.put(note_path, json={'revision': item['revision'], 'fields': {
             **item['fields'], 'meaning': '更新过的释义'}})
         assert response.status_code == 200, response.text
-    path = f"/api/v1/coach/messages/{message['id']}/card-draft/save"
-    response = client.post(path, json={'fields': fields})
+    path = f"/api/v1/coach/messages/{message['id']}/confirm"
+    response = client.post(path)
     if concurrent_edit:
         assert response.status_code == 409, response.text
         assert client.get(note_path).json()['fields']['meaning'] == '更新过的释义'
     else:
         assert response.status_code == 200, response.text
-        assert client.post(path, json={'fields': fields}).json() == response.json()
+        assert client.post(path).json() == response.json()
         note = client.get(note_path).json()
         assert note['revision'] == item['revision'] + 1
         assert note['fields'] == {**item['fields'], **fields}
@@ -104,3 +104,69 @@ def test_summary_cannot_propose_card_changes(client, account, engine, monkeypatc
     _, run, token = start(client, account, engine, monkeypatch, intent='summary')
     assert tool(client, run, token, 'create_card_draft', {
         'template_key': 'vocabulary_english_to_chinese', 'fields': {'word': 'home', 'meaning': '家'}}).status_code == 422
+
+
+
+def confirm(client, message):
+    return client.post(f"/api/v1/coach/messages/{message['id']}/confirm")
+
+
+@pytest.mark.parametrize('destination', ['existing', 'new'])
+def test_confirm_batch_creates_cards_in_one_deck(client, account, engine, monkeypatch, destination):
+    parent = client.post('/api/v1/decks', json={'name': '无耻之徒'}).json()
+    session, run, token = start(client, account, engine, monkeypatch)
+    cards = [
+        {'template_key': 'vocabulary_english_to_chinese', 'fields': {'word': 'home', 'meaning': '家'}},
+        {'template_key': 'sentence_translation', 'fields': {'english': 'I went home.', 'chinese': '我回家了。'}},
+    ]
+    target = {'deck_path': ['无耻之徒']} if destination == 'existing' else {
+        'new_deck': {'name': '单词', 'parent_path': ['无耻之徒']}}
+    before = client.get('/api/v1/decks').json()['decks']
+    proposal = tool(client, run, token, 'create_cards_draft',
+                    {'cards': cards, 'destination': destination, **target})
+    assert proposal.status_code == 200, proposal.text
+    assert client.get('/api/v1/decks').json()['decks'] == before
+    assert client.get('/api/v1/cards').json()['cards'] == []
+    message = finish(client, engine, session, run)
+    assert len(message['details']['card_batch_draft']['cards']) == 2
+    response = confirm(client, message)
+    assert response.status_code == 200, response.text
+    receipt = response.json()
+    assert confirm(client, message).json() == receipt
+    saved_cards = client.get('/api/v1/cards').json()['cards']
+    assert len(saved_cards) == 2
+    assert {card['id'] for card in saved_cards} == set(receipt['card_ids'])
+    assert {card['deck_id'] for card in saved_cards} == {receipt['deck_id']}
+    decks = client.get('/api/v1/decks').json()['decks']
+    if destination == 'new':
+        deck = next(deck for deck in decks if deck['id'] == receipt['deck_id'])
+        assert deck['parent_id'] == parent['id']
+        assert deck['in_my_courses']
+        assert len(decks) == len(before) + 1
+    else:
+        assert receipt['deck_id'] == parent['id']
+        assert len(decks) == len(before)
+
+
+def test_requires_an_unambiguous_parent_and_confirms_top_level_deck(client, account, engine, monkeypatch):
+    for root_name in ['课程一', '课程二']:
+        root = client.post('/api/v1/decks', json={'name': root_name}).json()
+        assert client.post('/api/v1/decks', json={'name': '单词', 'parent_id': root['id']}).status_code == 201
+    session, run, token = start(client, account, engine, monkeypatch)
+    assert tool(client, run, token, 'create_deck_draft', {
+        'name': '新词', 'parent_path': ['单词'],
+    }).json()['error']['code'] == 'COACH_DECK_PATH_UNRESOLVED'
+    assert tool(client, run, token, 'create_deck_draft', {
+        'name': '新词', 'parent_path': ['课程一', '单词'],
+    }).json()['parent_path'] == ['课程一', '单词']
+    assert tool(client, run, token, 'create_deck_draft', {'name': '本周新词'}).status_code == 200
+    message = finish(client, engine, session, run)
+    assert message['details']['deck_draft']['parent_path'] == []
+    response = confirm(client, message)
+    assert response.status_code == 200, response.text
+    assert confirm(client, message).json() == response.json()
+    decks = client.get('/api/v1/decks').json()['decks']
+    created = [deck for deck in decks if deck['name'] == '本周新词']
+    assert len(created) == 1
+    assert created[0]['parent_id'] is None
+    assert created[0]['in_my_courses']
