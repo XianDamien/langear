@@ -182,6 +182,8 @@ def launch(run, service):
     if run.status in ('succeeded', 'cancelled', 'failed'):
         return None
     snapshot = service.snapshot(run.session_id)
+    if 'target_card_id' in run.snapshot:
+        snapshot['target_card_id'] = run.snapshot['target_card_id']
     if run.target_attempt_id:
         snapshot['target_attempt'] = service.read_attempt(run, run.target_attempt_id)
     run.snapshot = snapshot
