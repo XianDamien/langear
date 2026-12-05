@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { coachApi, followCoach, type AttemptReference, type CoachEvent, type CoachExecution, type CoachView } from '@/services/coach'
+import { coachApi, followCoach, type AttemptReference, type CoachCardDraft, type CoachEvent, type CoachExecution, type CoachQuestion, type CoachView } from '@/services/coach'
 import { reviewKey } from '@/services/review'
 import { extractApiError } from '@/services/coreApi'
 import CoachContent from './CoachContent.vue'
-const props = defineProps<{ sessionId: string; attemptId?: string; completed: boolean }>()
+import CoachCardPreview from './CoachCardPreview.vue'
+const props = defineProps<{ sessionId: string; attemptId?: string; cardId?: string; completed: boolean }>()
 const emit = defineEmits<{ reference: [value: AttemptReference]; newRound: [] }>()
 const open = ref(false)
 const draft = ref('')
 const target = ref<string>()
+const targetCard = ref<string>()
 const view = ref<CoachView>()
 const error = ref('')
 const sending = ref(false)
 const events = ref<CoachEvent[]>([])
 const active = ref<CoachExecution>()
-const pending = ref<{ key: string; text: string; intent: string; target_attempt_id?: string }>()
+const pending = ref<CoachQuestion & { key: string }>()
 let connection: AbortController | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 let generation = 0
@@ -23,12 +25,18 @@ const key = () => 'langear:coach-draft:' + props.sessionId
 const busy = computed(() => sending.value || ['pending', 'running'].includes(active.value?.status || ''))
 const streamVisible = computed(() => active.value && !view.value?.messages.some(m => m.kind === 'assistant' && m.details.execution_id === active.value?.id))
 function persist() {
-  try { sessionStorage.setItem(key(), JSON.stringify({ draft: draft.value, target: target.value, pending: pending.value })) } catch { /* Server messages remain recoverable. */ }
+  try { sessionStorage.setItem(key(), JSON.stringify({ draft: draft.value, target: target.value, targetCard: targetCard.value, pending: pending.value })) } catch { /* Server messages remain recoverable. */ }
 }
 function edit(value: string) {
-  if (!draft.value && !pending.value && value.trim()) target.value = props.attemptId
+  if (!draft.value && !pending.value && value.trim()) {
+    target.value = props.attemptId
+    targetCard.value = props.cardId
+  }
   draft.value = value
-  if (!value && !pending.value) target.value = undefined
+  if (!value && !pending.value) {
+    target.value = undefined
+    targetCard.value = undefined
+  }
   persist()
 }
 function draftKeydown(event: KeyboardEvent) {
@@ -84,7 +92,8 @@ async function send(intent = 'question') {
   if (busy.value || (!draft.value.trim() && intent !== 'summary')) return
   if (intent === 'summary' && pending.value) { error.value = '请先重试尚未提交的问题。'; return }
   const submitted = pending.value || { key: reviewKey(), text: intent === 'summary' ? '请总结本轮练习。' : draft.value.trim(),
-    intent, ...(target.value ? { target_attempt_id: target.value } : {}) }
+    intent, ...(target.value ? { target_attempt_id: target.value } : {}),
+    ...(intent === 'question' && targetCard.value ? { target_card_id: targetCard.value } : {}) }
   pending.value = submitted
   persist()
   const originalDraft = draft.value
@@ -92,9 +101,14 @@ async function send(intent = 'question') {
   sending.value = true
   error.value = ''
   try {
-    const run = await coachApi.send(props.sessionId, { text: submitted.text, intent: submitted.intent, ...(submitted.target_attempt_id ? { target_attempt_id: submitted.target_attempt_id } : {}) }, submitted.key)
+    const { key: requestKey, ...question } = submitted
+    const run = await coachApi.send(props.sessionId, question, requestKey)
     if (request !== generation) return
-    if (intent !== 'summary' && draft.value === originalDraft && draft.value.trim() === submitted.text) { draft.value = ''; target.value = undefined }
+    if (intent !== 'summary' && draft.value === originalDraft && draft.value.trim() === submitted.text) {
+      draft.value = ''
+      target.value = undefined
+      targetCard.value = undefined
+    }
     pending.value = undefined
     active.value = run
     events.value = []
@@ -148,10 +162,16 @@ watch(() => props.sessionId, () => {
   pending.value = undefined
   draft.value = ''
   target.value = undefined
+  targetCard.value = undefined
   view.value = undefined
   try {
     const saved = JSON.parse(sessionStorage.getItem(key()) || 'null')
-    if (saved) { draft.value = saved.draft || ''; target.value = saved.target; pending.value = saved.pending }
+    if (saved) {
+      draft.value = saved.draft || ''
+      target.value = saved.target
+      targetCard.value = saved.targetCard
+      pending.value = saved.pending
+    }
   } catch { /* An invalid local draft never prevents server recovery. */ }
   void refresh()
   poll()
@@ -201,6 +221,12 @@ onBeforeUnmount(() => { disposed = true; generation++; connection?.abort(); clea
         <CoachContent
           :events="messageEvents(message.details, message.text)"
           :markdown="message.kind !== 'user'"
+        />
+        <CoachCardPreview
+          v-if="message.kind === 'assistant' && message.details.card_draft"
+          :message-id="message.id"
+          :draft="message.details.card_draft as CoachCardDraft"
+          @saved="refresh"
         />
         <button
           v-for="reference in message.references"
@@ -261,7 +287,7 @@ onBeforeUnmount(() => { disposed = true; generation++; connection?.abort(); clea
         :value="draft"
         aria-label="输入教练问题"
         rows="2"
-        placeholder="输入问题……"
+        placeholder="提问，或请教练建卡、改卡"
         class="w-full resize-none rounded border border-slate-200 p-2 text-sm"
         @input="edit(($event.target as HTMLTextAreaElement).value)"
         @keydown="draftKeydown"

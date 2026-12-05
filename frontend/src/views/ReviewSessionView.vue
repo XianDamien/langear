@@ -338,9 +338,10 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
       </div>
     </main>
     <CoachPanel
-      v-if="state?.study_session_id && (practiceTemplate === 'sentence_retelling' || current?.card_template_key === 'sentence_retelling')"
+      v-if="state?.study_session_id"
       :session-id="state.study_session_id"
       :attempt-id="historical || state.attempt?.id"
+      :card-id="historical ? undefined : current?.id"
       :completed="!current"
       @reference="openHistory"
       @new-round="loadEntry"

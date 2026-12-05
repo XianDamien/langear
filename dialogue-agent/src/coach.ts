@@ -42,7 +42,9 @@ export function createCoachRunner(): CoachRun {
     })
     const initial = await call('context')
     if (!initial.ok) throw new Error('Coach context unavailable')
-    const saved = await initial.json() as { system_prompt: string; question: string; intent: string; history: { role: string; text: string }[] }
+    const saved = await initial.json() as { system_prompt: string; question: string; intent: string;
+      history: { role: string; text: string }[];
+      tools?: { name: string; description: string; parameters: Record<string, unknown> }[] }
     let prepared: Omit<CoachOutput, 'text'> | undefined
     let turns = 0
     const model: Model<'google-generative-ai'> = { id: 'gemini-3.8-flash', name: 'Study Session coach',
@@ -107,6 +109,24 @@ export function createCoachRunner(): CoachRun {
           return { content: [{ type: 'text', text: '引用已保存，现在直接输出回答正文。' }], details: {} }
         } },
     ]
+    const draftToolLabels: Record<string, string> = {
+      create_card_draft: '生成新卡草稿',
+      get_card_for_edit: '读取当前卡片',
+      edit_card_draft: '生成编辑草稿',
+    }
+    for (const { name, description, parameters } of saved.tools || []) {
+      if (!Object.hasOwn(draftToolLabels, name)) continue
+      tools.push({
+        name, description, label: draftToolLabels[name]!,
+        parameters: Type.Unsafe(parameters),
+        execute: async (_id, args) => {
+          const response = await call('tool', { name, arguments: args })
+          const result = await response.json()
+          if (!response.ok) throw new Error(result.error?.message || '卡片草稿工具未完成。')
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], details: {} }
+        },
+      })
+    }
     const messages: Message[] = saved.history.map(m => m.role === 'user'
       ? { role: 'user', content: m.text, timestamp: Date.now() }
       : { role: 'assistant', content: [{ type: 'text', text: m.text }], api: model.api, provider: model.provider, model: model.id,
@@ -115,12 +135,13 @@ export function createCoachRunner(): CoachRun {
       streamFn, toolExecution: 'sequential', shouldStopAfterTurn: () => ++turns >= 16 })
     agent.subscribe(event => {
       if ('toolName' in event && event.toolName !== 'respond') {
-        const labels: Record<string, string> = { get_attempt: '查看原句与本次反馈', list_session_records: '读取本轮练习记录' }
-        const data = { call_id: event.toolCallId, name: event.toolName, label: labels[event.toolName] || '读取练习记录' }
+        const label = tools.find(tool => tool.name === event.toolName)?.label || event.toolName
+        const data = { call_id: event.toolCallId, name: event.toolName, label }
         if (event.type === 'tool_execution_start') emit({ kind: 'tool_start', data: { ...data, status: 'running' } })
         if (event.type === 'tool_execution_update') emit({ kind: 'tool_update', data })
         if (event.type === 'tool_execution_end') emit({ kind: event.isError ? 'tool_error' : 'tool_end',
-          data: { ...data, status: event.isError ? 'failed' : 'completed', summary: event.isError ? '读取失败，可重试。' : '已读取授权练习记录。' } })
+          data: { ...data, status: event.isError ? 'failed' : 'completed',
+            summary: event.isError ? '工具未完成。' : Object.hasOwn(draftToolLabels, event.toolName) ? '操作完成。' : '已读取授权练习记录。' } })
       }
     })
     const abort = () => agent.abort()

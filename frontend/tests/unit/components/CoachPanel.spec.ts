@@ -10,11 +10,11 @@ beforeEach(() => {
   vi.mocked(coreHttp.post).mockResolvedValue({ data: { id: 'run', status: 'pending', generation: 0 } })
 })
 it('keeps a draft and its Attempt binding across collapse and card changes', async () => {
-  const wrapper = mount(CoachPanel, { props: { sessionId: 'session', attemptId: 'attempt-one', completed: false } })
+  const wrapper = mount(CoachPanel, { props: { sessionId: 'session', attemptId: 'attempt-one', cardId: 'card-one', completed: false } })
   await flushPromises()
   await wrapper.get('[data-testid="coach-toggle"]').trigger('click')
   await wrapper.get('textarea').setValue('为什么用过去时？')
-  await wrapper.setProps({ attemptId: 'attempt-two' })
+  await wrapper.setProps({ attemptId: 'attempt-two', cardId: 'card-two' })
   expect(wrapper.text()).toContain('讨论已绑定作答')
   await wrapper.get('[aria-label="收起口语教练"]').trigger('click')
   await wrapper.get('[data-testid="coach-toggle"]').trigger('click')
@@ -23,7 +23,9 @@ it('keeps a draft and its Attempt binding across collapse and card changes', asy
   await wrapper.get('[data-testid="coach-send"]').trigger('click')
   await flushPromises()
   expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('为什么用过去时？')
-  expect(vi.mocked(coreHttp.post).mock.calls[0]?.[1]).toMatchObject({ text: '为什么用过去时？', target_attempt_id: 'attempt-one' })
+  expect(vi.mocked(coreHttp.post).mock.calls[0]?.[1]).toMatchObject({
+    text: '为什么用过去时？', target_attempt_id: 'attempt-one', target_card_id: 'card-one',
+  })
   expect(wrapper.find('[aria-label*="语音"]').exists()).toBe(false)
   wrapper.unmount()
 })
