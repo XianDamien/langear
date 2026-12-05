@@ -76,7 +76,7 @@ def card_tool(run, service, name, args):
                 Card.collection_id == service.collection.id, Card.note_id == note.id))
             draft = {'kind': 'edit', 'template_key': template.key, 'note_id': str(note.id),
                      'revision': note.revision, 'fields': fields, 'before': {key: before[key] for key in fields},
-                     'card_count': cards}
+                     'card_count': cards, 'original_prompt': (before.get('word') or before.get('english') or '')[:180]}
     except ValidationError:
         raise invalid('卡片草稿参数不符合要求。') from None
     run.snapshot = {**run.snapshot, 'card_draft': draft}
