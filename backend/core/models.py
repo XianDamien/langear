@@ -386,6 +386,11 @@ class Attempt(Entity, Scoped, Base):
     """Snapshot persistence seam; creation/rating endpoints belong to LAN-32."""
 
     __tablename__ = "attempts"
+    study_session_id: Mapped[UUID | None] = mapped_column(Uuid, index=True)
+    practice_deck_id: Mapped[UUID | None] = mapped_column(Uuid)
+    schedule_before: Mapped[dict | None] = mapped_column(JSONB)
+    scheduling_snapshot: Mapped[dict | None] = mapped_column(JSONB)
+    rating_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     card_id: Mapped[UUID] = mapped_column(Uuid)
     note_id: Mapped[UUID] = mapped_column(Uuid)
     card_template_id: Mapped[UUID] = mapped_column(Uuid)
@@ -416,6 +421,7 @@ class Attempt(Entity, Scoped, Base):
     __table_args__ = (
         UniqueConstraint("collection_id", "id"),
         UniqueConstraint("collection_id", "review_token"),
+        ForeignKeyConstraint(["collection_id", "study_session_id"], ["study_sessions.collection_id", "study_sessions.id"]),
         ForeignKeyConstraint(
             ["collection_id", "card_id", "note_id", "card_template_id"],
             [
@@ -495,6 +501,77 @@ class ReviewReceipt(Entity, Scoped, Base):
     payload_hash: Mapped[str] = mapped_column(String(64))
     response: Mapped[dict] = mapped_column(JSONB)
     __table_args__ = (UniqueConstraint("collection_id", "key"),)
+
+
+class StudySession(Entity, Scoped, Base):
+    __tablename__ = "study_sessions"
+    deck_id: Mapped[UUID] = mapped_column(Uuid)
+    scope_key: Mapped[str] = mapped_column(String(64))
+    scope: Mapped[dict] = mapped_column(JSONB)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        UniqueConstraint("collection_id", "id"),
+        ForeignKeyConstraint(["collection_id", "deck_id"], ["decks.collection_id", "decks.id"], ondelete="CASCADE"),
+        Index("uq_open_study_scope", "collection_id", "scope_key", unique=True, postgresql_where=text("ended_at IS NULL")),
+    )
+
+
+class CoachMessage(Entity, Scoped, Base):
+    __tablename__ = "coach_messages"
+    session_id: Mapped[UUID] = mapped_column(Uuid)
+    source_key: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(20))
+    text: Mapped[str] = mapped_column(Text, default="")
+    references: Mapped[list] = mapped_column(JSONB, default=list)
+    details: Mapped[dict] = mapped_column(JSONB, default=dict)
+    __table_args__ = (
+        ForeignKeyConstraint(["collection_id", "session_id"], ["study_sessions.collection_id", "study_sessions.id"], ondelete="CASCADE"),
+        UniqueConstraint("session_id", "source_key"),
+    )
+
+
+class CoachExecution(Entity, Scoped, Base):
+    __tablename__ = "coach_executions"
+    session_id: Mapped[UUID] = mapped_column(Uuid)
+    request_key: Mapped[UUID] = mapped_column(Uuid)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    question: Mapped[str] = mapped_column(Text)
+    intent: Mapped[str] = mapped_column(String(16))
+    target_attempt_id: Mapped[UUID | None] = mapped_column(Uuid)
+    snapshot: Mapped[dict] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    generation: Mapped[int] = mapped_column(Integer, default=0)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(40))
+    __table_args__ = (
+        UniqueConstraint("collection_id", "id"),
+        UniqueConstraint("collection_id", "request_key"),
+        ForeignKeyConstraint(["collection_id", "session_id"], ["study_sessions.collection_id", "study_sessions.id"], ondelete="CASCADE"),
+        CheckConstraint("status IN ('pending','running','succeeded','failed','cancelled')", name="ck_coach_execution_status"),
+        Index("uq_active_coach_session", "session_id", unique=True, postgresql_where=text("status IN ('pending','running')")),
+    )
+
+
+class CoachEvent(Entity, Scoped, Base):
+    __tablename__ = "coach_events"
+    execution_id: Mapped[UUID] = mapped_column(Uuid)
+    sequence: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(32))
+    data: Mapped[dict] = mapped_column(JSONB)
+    __table_args__ = (
+        ForeignKeyConstraint(["collection_id", "execution_id"], ["coach_executions.collection_id", "coach_executions.id"], ondelete="CASCADE"),
+        UniqueConstraint("execution_id", "sequence"),
+    )
+
+
+class RatingCorrection(Entity, Scoped, Base):
+    __tablename__ = "rating_corrections"
+    attempt_id: Mapped[UUID] = mapped_column(Uuid)
+    before: Mapped[dict] = mapped_column(JSONB)
+    after: Mapped[dict] = mapped_column(JSONB)
+    __table_args__ = (
+        ForeignKeyConstraint(["collection_id", "attempt_id"], ["attempts.collection_id", "attempts.id"], ondelete="CASCADE"),
+    )
 
 
 class ProcessingOutbox(Entity, Scoped, Base):

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ReviewAttempt } from '@/services/review'
-const props = defineProps<{ attempt: ReviewAttempt; retrying?: boolean }>()
+const props = withDefaults(defineProps<{ attempt: ReviewAttempt; retrying?: boolean; showDetails?: boolean }>(), { showDetails: true })
 defineEmits<{ retry: [] }>()
 const statuses: Record<string, string> = { pending: '等待处理', processing: '处理中', succeeded: '已完成', completed: '已完成', failed: '处理失败' }
 const feedback = computed(() => Object.entries(props.attempt.ai_feedback || {}).filter(([key, value]) =>
@@ -21,7 +21,7 @@ const labels: Record<string, string> = { pronunciation: '发音', completeness: 
       转写：{{ statuses[attempt.asr_status] || attempt.asr_status }}
     </p>
     <p
-      v-if="attempt.asr_result?.text"
+      v-if="showDetails && attempt.asr_result?.text"
       class="whitespace-pre-wrap"
     >
       {{ attempt.asr_result.text }}
@@ -33,7 +33,7 @@ const labels: Record<string, string> = { pronunciation: '发音', completeness: 
       AI 反馈：{{ statuses[attempt.ai_status] || attempt.ai_status }}
     </p>
     <p
-      v-for="[key, text] in feedback"
+      v-for="[key, text] in showDetails ? feedback : []"
       :key="key"
       class="whitespace-pre-wrap"
     >

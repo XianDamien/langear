@@ -48,7 +48,8 @@ def test_empty_postgres_migration_seeds_idempotently_and_no_legacy_tables(engine
             == []
         )
     inspector = inspect(engine)
-    assert not {"study_sessions", "user_decks", "user_card_fsrs", "review_log"} & set(
+    assert {"study_sessions", "coach_executions", "rating_corrections"} <= set(inspector.get_table_names())
+    assert not {"user_decks", "user_card_fsrs", "review_log"} & set(
         inspector.get_table_names()
     )
     with Session(engine) as db, db.begin():

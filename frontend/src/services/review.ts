@@ -24,7 +24,7 @@ export interface DictationResult {
   differences: { category: string; expected: string; actual: string; expected_range: { start: number; end: number }; actual_range: { start: number; end: number } }[]
 }
 export interface ReviewAttempt {
-  id: string; card_id: string; review_token: string
+  id: string; card_id: string; review_token: string; study_session_id?: string; rating_revision?: number
   front_snapshot: Record<string, string>; back_snapshot: Record<string, string>
   input_snapshot: ReviewInput; media_asset_id: string | null; rating: Rating | null
   asr_status: string; asr_result: { text?: string } | null
@@ -37,11 +37,11 @@ export interface QueueCounts {
   can_undo: boolean; next_due_at: string | null; empty_reason: 'no_cards' | 'waiting' | 'done_today' | null
 }
 export interface ReviewNext extends QueueCounts {
-  queue_id: string; review_token: string | null
+  queue_id: string; study_session_id?: string; review_token: string | null
   card: (Omit<ResourceCard, 'back'> & { card_schedule_revision: number; input_requirement: { type: ReviewInput['type']; required: boolean } }) | null
   attempt?: ReviewAttempt; card_schedule_revision?: number; rating_options?: RatingOption[]
 }
-export interface ReviewQueue extends QueueCounts { queue_id: string; current: ReviewNext | null }
+export interface ReviewQueue extends QueueCounts { queue_id: string; study_session_id?: string; current: ReviewNext | null }
 
 // RFC 9562 UUIDv7: 48-bit millisecond timestamp plus cryptographic randomness.
 export function reviewKey(): string {

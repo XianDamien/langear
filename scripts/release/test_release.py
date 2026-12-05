@@ -183,6 +183,20 @@ class BundleTests(unittest.TestCase):
         self.assertTrue(any(url.endswith('/api/v1/auth/me') for url in urls))
         self.assertTrue(any(url.endswith('/api/content/v1/auth/me') for url in urls))
 
+    def test_snapshot_includes_stopped_worker(self):
+        deployment = object.__new__(Deployment)
+        deployment.root = self.root
+        deployment.environment = 'staging'
+        deployment.container = 'test-backend'
+        deployment.override = self.root / 'release.override.yml'
+        deployment.state_path = self.root / 'current.json'
+        frontend = self.root / 'web/current'
+        frontend.mkdir(parents=True)
+        with patch.object(deployment, 'services', return_value=['backend', 'review-worker']), patch.object(deployment, 'compose', return_value='stopped-worker') as compose, patch.object(deployment, 'core_revision', return_value=['lan35_0014']), patch('host.run', return_value='sha256:image'):
+            snapshot = deployment.snapshot()
+        compose.assert_called_once_with('ps', '-a', '-q', 'review-worker', capture=True)
+        self.assertEqual(snapshot['worker_image_id'], 'sha256:image')
+
     def test_core_release_requires_explicit_database_configuration(self):
         deployment = object.__new__(Deployment)
         deployment.root = self.root

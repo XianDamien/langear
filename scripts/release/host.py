@@ -176,7 +176,7 @@ class Deployment:
             proxy = self.root / 'compose/nginx.preview.conf'
             value['preview_proxy'] = proxy.read_text() if proxy.exists() else None
         if 'review-worker' in self.services():
-            worker = self.compose('ps', '-q', 'review-worker', capture=True)
+            worker = self.compose('ps', '-a', '-q', 'review-worker', capture=True)
             value['worker_image_id'] = run('docker', 'inspect', '--format', '{{.Image}}', worker, capture=True)
             value['core_db_revision'] = self.core_revision(value['image_id'])
             value['core_probe_image'] = value['image_id']

@@ -203,6 +203,13 @@ export function useReviewSession() {
     if (needsRecovery.value || !state.value) return load(entry.id, entry.options)
     return perform(pending ? () => send() : retryAction || (() => next()))
   }
+  async function refreshCurrent() {
+    try { await next() }
+    catch (cause) {
+      fail(cause)
+      if (reviewErrorCode(cause) === 'QUEUE_EXPIRED') await load(entry.id, entry.options)
+    }
+  }
   onBeforeUnmount(() => { generation++; clearTimeout(pollTimer) })
-  return { completedRound, deck, state, card, flipped, loading, busy, actionStatus, error, needsRecovery, pendingReview, practiceTemplate, uploadProgress, load, flip, rate, undo, schedule, retry, retryProcessing }
+  return { completedRound, deck, state, card, flipped, loading, busy, actionStatus, error, needsRecovery, pendingReview, practiceTemplate, uploadProgress, load, flip, rate, undo, schedule, retry, retryProcessing, refreshCurrent }
 }

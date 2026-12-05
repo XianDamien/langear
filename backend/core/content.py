@@ -15,6 +15,7 @@ from core.models import (
     Note,
     NoteType,
     NoteTypeField,
+    StudySession,
 )
 from core.repository import ContentRepository
 
@@ -582,6 +583,12 @@ class ContentService:
                             Note.id.in_(orphaned),
                         )
                     )
+            # Cards moved or returned from this deck retain their Attempt evidence.
+            self.db.execute(update(Attempt).where(
+                Attempt.collection_id == self.collection.id,
+                Attempt.study_session_id.in_(select(StudySession.id).where(
+                    StudySession.collection_id == self.collection.id, StudySession.deck_id.in_(deck_ids)))
+            ).values(study_session_id=None))
             self.db.execute(
                 delete(Deck).where(
                     Deck.collection_id == self.collection.id, Deck.id.in_(deck_ids)

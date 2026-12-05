@@ -283,3 +283,96 @@ def test_asr_backoff_blocks_ai_until_transcript_resolves(client, account, engine
     saved = client.get(f"/api/v1/attempts/{original['attempt']['id']}").json()
     assert saved["asr_status"] == saved["ai_status"] == "succeeded"
     assert saved["asr_result"]["text"] == "Qwen transcript"
+
+
+def test_review_socket_streams_dashscope_unstable_text_and_finalizes(client, account, engine, monkeypatch):
+    from pydantic import SecretStr
+
+    from core import realtime
+    from core.config import get_settings
+    from core.integrations.realtime_asr import DashScopeRealtimeCallback
+
+    class DashScopeStub:
+        def __init__(self, **_):
+            self.partials = iter([("", "Hello"), ("Hello", " world"), ("Hello world", "")])
+
+        def connect(self, loop, events):
+            self.callback = DashScopeRealtimeCallback(loop, events)
+
+        def append_audio(self, _):
+            text, stash = next(self.partials)
+            self.callback.on_event({
+                "type": "conversation.item.input_audio_transcription.text",
+                "text": text,
+                "stash": stash,
+            })
+
+        def commit(self):
+            self.callback.on_event({
+                "type": "conversation.item.input_audio_transcription.completed",
+                "transcript": "Hello world.",
+            })
+
+        def close(self):
+            pass
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "realtime_asr_provider", "dashscope")
+    monkeypatch.setattr(settings, "asr_api_key", SecretStr("test"))
+    monkeypatch.setattr(realtime, "DashScopeRealtimeASRBridge", DashScopeStub)
+    make_note(client, account, {"english": "Hello world", "reference_audio": recording(engine, account, ready=True)}, "sentence_retelling")
+    q = queue(client, account)
+    current = next_card(client, q)
+    card = current["card"]["id"]
+    url = f"wss://testserver/api/v1/review/realtime/asr/ws?card_id={card}"
+    with client.websocket_connect(url, headers={"Origin": "http://localhost:3002"}) as socket:
+        stream_id = socket.receive_json()["realtime_session_id"]
+        for text in ("Hello", "Hello world", "Hello world"):
+            socket.send_json({"type": "input_audio_buffer.append", "audio": "AAAAAA=="})
+            assert socket.receive_json() == {"type": "transcript.partial", "text": text}
+        socket.send_json({"type": "input_audio_buffer.commit"})
+        assert socket.receive_json() == {"type": "transcript.final", "text": "Hello world."}
+        saved = flip(client, q, current, {
+            "type": "audio",
+            "temporary_media_asset_id": recording(engine, account),
+            "realtime_session_id": stream_id,
+        })
+        assert saved.status_code == 200
+        assert saved.json()["attempt"]["asr_result"]["text"] == "Hello world."
+
+
+def test_realtime_authentication_does_not_block_event_loop(monkeypatch):
+    import asyncio
+    from threading import Event
+    from unittest.mock import AsyncMock
+
+    from core import realtime
+    from core.errors import DomainError
+
+    checking_identity = Event()
+    release_identity = Event()
+    resumed = []
+
+    def wait_for_identity(request, db):
+        checking_identity.set()
+        resumed.append(release_identity.wait(timeout=2))
+        raise DomainError(401, "UNAUTHENTICATED", "Authentication required.")
+
+    monkeypatch.setattr(realtime.auth, "identity", wait_for_identity)
+    socket = AsyncMock()
+    socket.scope = {
+        "type": "websocket",
+        "headers": [(b"origin", b"http://localhost:3002")],
+    }
+
+    async def check():
+        task = asyncio.create_task(realtime.realtime_asr(socket, uuid4()))
+        try:
+            assert await asyncio.to_thread(checking_identity.wait, 2)
+        finally:
+            release_identity.set()
+            await task
+
+    asyncio.run(check())
+    assert resumed == [True]
+    socket.close.assert_awaited_once_with(code=1008)
