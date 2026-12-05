@@ -170,3 +170,39 @@ def test_requires_an_unambiguous_parent_and_confirms_top_level_deck(client, acco
     assert len(created) == 1
     assert created[0]['parent_id'] is None
     assert created[0]['in_my_courses']
+
+
+
+def test_chat_confirmation_saves_the_batch_without_a_model_call(client, account, engine, monkeypatch):
+    session, run, token = start(client, account, engine, monkeypatch)
+    response = tool(client, run, token, 'create_cards_draft', {
+        'destination': 'new', 'new_deck': {'name': '复习单词'}, 'cards': [
+            {'template_key': 'vocabulary_english_to_chinese', 'fields': {'word': 'home', 'meaning': '家'}},
+            {'template_key': 'vocabulary_english_to_chinese', 'fields': {'word': 'work', 'meaning': '工作'}},
+        ],
+    })
+    assert response.status_code == 200, response.text
+    message = finish(client, engine, session, run)
+    assert not client.get('/api/v1/cards').json()['cards']
+
+    def send_confirmation():
+        started = client.post(f'/api/v1/study-sessions/{session}/coach/executions',
+            json={'text': '确认'}, headers={'Idempotency-Key': str(uuid7())})
+        assert started.status_code == 200, started.text
+        path = f"/api/v1/coach/executions/{started.json()['id']}/run"
+        launched = client.post(path)
+        assert launched.status_code == 200, launched.text
+        assert launched.json()['status'] == 'succeeded'
+        assert client.post(path).json() == launched.json()
+        view = client.get(f'/api/v1/study-sessions/{session}/coach').json()
+        return [item for item in view['messages'] if item['kind'] == 'assistant']
+
+    draft, saved = send_confirmation()
+    assert draft['id'] == message['id']
+    assert saved['text'] == '已保存 2 张卡片。'
+    assert saved['details']['model_requests'] == []
+    receipt = draft['details']['draft_confirmation']
+    assert len(receipt['card_ids']) == 2
+    assert {card['deck_id'] for card in client.get('/api/v1/cards').json()['cards']} == {receipt['deck_id']}
+    assert send_confirmation()[-1]['text'] == '当前没有可确认的草稿。'
+    assert len(client.get('/api/v1/cards').json()['cards']) == 2

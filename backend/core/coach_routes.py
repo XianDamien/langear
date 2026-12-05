@@ -1,6 +1,7 @@
 """Authenticated Study Session and coach API."""
 import asyncio
 import json
+import re
 from typing import Annotated
 from uuid import UUID
 
@@ -55,38 +56,64 @@ def save_coach_card_draft(message_id: UUID, body: CoachCardSave, collection: Ide
         return save_card_draft(db, collection, message_id, body)
 
 
+def latest_assistant_reply(service, session_id):
+    return service.db.scalar(select(CoachMessage).where(CoachMessage.session_id == session_id,
+        CoachMessage.collection_id == service.collection.id, CoachMessage.kind == 'assistant')
+        .order_by(CoachMessage.created_at.desc(), CoachMessage.id.desc()).limit(1))
+
+
+def confirm_draft(service, message, *, execution_id=None):
+    if message is None or message.kind != 'assistant':
+        raise DomainError(422, 'COACH_DRAFT_MISSING', '当前没有可确认的草稿。')
+    if receipt := message.details.get('draft_confirmation'):
+        return receipt
+    latest = latest_assistant_reply(service, message.session_id)
+    if latest is None or latest.id != message.id:
+        raise DomainError(409, 'COACH_DRAFT_SUPERSEDED', '请确认教练最新给出的草稿。')
+    service.expire_runs(message.session_id)
+    pending = select(CoachExecution.id).where(CoachExecution.session_id == message.session_id,
+        CoachExecution.status.in_(['pending', 'running']))
+    if execution_id is not None:
+        pending = pending.where(CoachExecution.id != execution_id)
+    if service.db.scalar(pending.limit(1)):
+        raise DomainError(409, 'COACH_BUSY', '请等待教练回复后再确认。')
+
+    db, collection = service.db, service.collection
+    if batch := message.details.get('card_batch_draft'):
+        receipt = save_card_batch(ContentService(db, collection), batch)
+    elif message.details.get('deck_draft'):
+        receipt = save_deck_draft(db, collection, message.id)
+    elif card := message.details.get('card_draft'):
+        receipt = save_card_draft(db, collection, message.id, CoachCardSave(fields=card['fields']))
+    else:
+        raise DomainError(422, 'COACH_DRAFT_MISSING', '当前没有可确认的草稿。')
+    message.details = {**message.details, 'draft_confirmation': receipt}
+    return receipt
+
+
 @router.post('/coach/messages/{message_id}/confirm')
 def confirm_coach_draft(message_id: UUID, collection: Identity):
     with Session(get_engine(), expire_on_commit=False) as db, db.begin():
         service = CoachService(db, collection)
         service.repo.lock()
-        message = service.repo.get(CoachMessage, message_id)
-        if message.kind != 'assistant':
-            raise DomainError(422, 'COACH_DRAFT_MISSING', '没有可确认的草稿。')
-        if receipt := message.details.get('draft_confirmation'):
-            return receipt
+        return confirm_draft(service, service.repo.get(CoachMessage, message_id))
 
-        latest = db.scalar(select(CoachMessage.id).where(CoachMessage.session_id == message.session_id,
-            CoachMessage.collection_id == collection.id, CoachMessage.kind == 'assistant')
-            .order_by(CoachMessage.created_at.desc(), CoachMessage.id.desc()).limit(1))
-        if latest != message.id:
-            raise DomainError(409, 'COACH_DRAFT_SUPERSEDED', '请确认教练最新给出的草稿。')
-        service.expire_runs(message.session_id)
-        pending = db.scalar(select(CoachExecution.id).where(CoachExecution.session_id == message.session_id,
-            CoachExecution.status.in_(['pending', 'running'])).limit(1))
-        if pending:
-            raise DomainError(409, 'COACH_BUSY', '请等待教练回复后再确认。')
 
-        if batch := message.details.get('card_batch_draft'):
-            receipt = save_card_batch(ContentService(db, collection), batch)
-        elif message.details.get('deck_draft'):
-            receipt = save_deck_draft(db, collection, message_id)
-        elif card := message.details.get('card_draft'):
-            receipt = save_card_draft(db, collection, message_id, CoachCardSave(fields=card['fields']))
+def confirm_from_chat(service, run):
+    message = latest_assistant_reply(service, run.session_id)
+    try:
+        with service.db.begin_nested():
+            receipt = confirm_draft(service, message, execution_id=run.id)
+    except DomainError as error:
+        text = error.message
+    else:
+        if message.details.get('deck_draft'):
+            text = f"已创建牌组「{message.details['deck_draft']['name']}」。"
+        elif message.details.get('card_draft', {}).get('kind') == 'edit':
+            text = '已保存卡片修改。'
         else:
-            raise DomainError(422, 'COACH_DRAFT_MISSING', '没有可确认的草稿。')
-        message.details = {**message.details, 'draft_confirmation': receipt}
-        return receipt
+            text = f"已保存 {len(receipt['card_ids'])} 张卡片。"
+    runtime.accept_answer(service.db, run, {'text': text})
 
 
 @router.post('/coach/executions/{execution_id}/run')
@@ -95,6 +122,9 @@ async def run_execution(execution_id: UUID, collection: Identity):
         service = CoachService(db, collection)
         service.repo.lock()
         run = service.repo.get(CoachExecution, execution_id)
+        if run.status == 'pending' and run.intent == 'question' and re.fullmatch(r'确认(?:保存)?[。！!]?', run.question):
+            confirm_from_chat(service, run)
+            return service.execution_data(run)
         args = runtime.launch(run, service)
         result = service.execution_data(run)
     runtime.schedule_run(args)
