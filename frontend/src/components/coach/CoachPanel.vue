@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { coachApi, followCoach, type AttemptReference, type CoachCardDraft, type CoachEvent, type CoachExecution, type CoachQuestion, type CoachView } from '@/services/coach'
+import { coachApi, followCoach, type AttemptReference, type CoachDraftDetails, type CoachEvent, type CoachExecution, type CoachQuestion, type CoachView } from '@/services/coach'
 import { reviewKey } from '@/services/review'
 import { extractApiError } from '@/services/coreApi'
 import CoachContent from './CoachContent.vue'
-import CoachCardPreview from './CoachCardPreview.vue'
+import CoachDraftText from './CoachDraftText.vue'
 const props = defineProps<{ sessionId: string; attemptId?: string; cardId?: string; completed: boolean }>()
 const emit = defineEmits<{ reference: [value: AttemptReference]; newRound: [] }>()
 const open = ref(false)
@@ -24,6 +24,7 @@ let disposed = false
 const key = () => 'langear:coach-draft:' + props.sessionId
 const busy = computed(() => sending.value || ['pending', 'running'].includes(active.value?.status || ''))
 const streamVisible = computed(() => active.value && !view.value?.messages.some(m => m.kind === 'assistant' && m.details.execution_id === active.value?.id))
+const latestReply = computed(() => view.value?.messages.filter(message => message.kind === 'assistant').at(-1))
 function persist() {
   try { sessionStorage.setItem(key(), JSON.stringify({ draft: draft.value, target: target.value, targetCard: targetCard.value, pending: pending.value })) } catch { /* Server messages remain recoverable. */ }
 }
@@ -90,6 +91,28 @@ async function connect(run: CoachExecution, request = generation, start = true) 
 }
 async function send(intent = 'question') {
   if (busy.value || (!draft.value.trim() && intent !== 'summary')) return
+  if (intent === 'question' && !pending.value && /^确认(?:保存)?[。！!]?$/.test(draft.value.trim())) {
+    const reply = latestReply.value
+    if (!reply || !(reply.details.card_batch_draft || reply.details.deck_draft || reply.details.card_draft)) {
+      error.value = '当前没有可确认的草稿。'
+      return
+    }
+    const request = generation
+    const text = draft.value
+    sending.value = true
+    error.value = ''
+    try {
+      await coachApi.confirmDraft(reply.id)
+      if (request !== generation) return
+      if (draft.value === text) edit('')
+      await refresh()
+    } catch (cause) {
+      if (request === generation) error.value = extractApiError(cause).message
+    } finally {
+      if (request === generation) sending.value = false
+    }
+    return
+  }
   if (intent === 'summary' && pending.value) { error.value = '请先重试尚未提交的问题。'; return }
   const submitted = pending.value || { key: reviewKey(), text: intent === 'summary' ? '请总结本轮练习。' : draft.value.trim(),
     intent, ...(target.value ? { target_attempt_id: target.value } : {}),
@@ -222,11 +245,10 @@ onBeforeUnmount(() => { disposed = true; generation++; connection?.abort(); clea
           :events="messageEvents(message.details, message.text)"
           :markdown="message.kind !== 'user'"
         />
-        <CoachCardPreview
-          v-if="message.kind === 'assistant' && message.details.card_draft"
-          :message-id="message.id"
-          :draft="message.details.card_draft as CoachCardDraft"
-          @saved="refresh"
+        <CoachDraftText
+          v-if="message.kind === 'assistant' && (message.details.card_draft || message.details.deck_draft || message.details.card_batch_draft)"
+          :details="message.details as CoachDraftDetails"
+          :latest="message.id === latestReply?.id"
         />
         <button
           v-for="reference in message.references"
@@ -287,7 +309,7 @@ onBeforeUnmount(() => { disposed = true; generation++; connection?.abort(); clea
         :value="draft"
         aria-label="输入教练问题"
         rows="2"
-        placeholder="提问，或请教练建卡、改卡"
+        placeholder="提问，或请教练建卡、改卡、新建牌组"
         class="w-full resize-none rounded border border-slate-200 p-2 text-sm"
         @input="edit(($event.target as HTMLTextAreaElement).value)"
         @keydown="draftKeydown"

@@ -95,6 +95,43 @@ it('restores text and tool activity in their original event order', async () => 
   wrapper.unmount()
 })
 
+it('lists the batch and destination in text and saves only after a confirmation message', async () => {
+  const reply = {
+    id: 'draft', kind: 'assistant', text: '已整理草稿。', references: [], details: {
+      card_batch_draft: {
+        cards: [
+          { template_key: 'vocabulary_english_to_chinese', fields: { word: 'apple', meaning: '苹果' } },
+          { template_key: 'sentence_translation', fields: { english: 'I went home.', chinese: '我回家了。' } },
+        ],
+        deck_path: ['无耻之徒', '单词'], new_deck: { name: '单词', parent_path: ['无耻之徒'] },
+      },
+    },
+  }
+  const view = { session_id: 'session', executions: [], ended_at: null, messages: [reply] }
+  vi.mocked(coreHttp.get).mockResolvedValue({ data: view })
+  const wrapper = mount(CoachPanel, { props: { sessionId: 'session', completed: false } })
+  await flushPromises()
+  await wrapper.get('[data-testid="coach-toggle"]').trigger('click')
+  expect(wrapper.text()).toContain('添加 2 张卡到新牌组「无耻之徒 / 单词」')
+  expect(wrapper.text()).toContain('I went home.')
+  expect(wrapper.text()).toContain('回复「确认」保存')
+  expect(wrapper.find('select').exists()).toBe(false)
+  expect(coreHttp.post).not.toHaveBeenCalled()
+
+  const receipt = { deck_id: 'new', card_ids: ['one', 'two'] }
+  vi.mocked(coreHttp.post).mockResolvedValueOnce({ data: receipt })
+  vi.mocked(coreHttp.get).mockResolvedValue({ data: { ...view, messages: [{ ...reply,
+    details: { ...reply.details, draft_confirmation: receipt },
+  }] } })
+  await wrapper.get('textarea').setValue('确认')
+  await wrapper.get('[data-testid="coach-send"]').trigger('click')
+  await flushPromises()
+  expect(coreHttp.post).toHaveBeenCalledExactlyOnceWith('/coach/messages/draft/confirm', {}, { skipErrorMessage: true })
+  expect(wrapper.get('[role="status"]').text()).toBe('已保存')
+  expect(wrapper.get('textarea').element.value).toBe('')
+  wrapper.unmount()
+})
+
 it('renders saved coach Markdown with semantic formatting and safe links after reopening', async () => {
   const text = [
     '### 下一步练习', '', '**重点**：练习 *过去时* 和 `came`。', '',
