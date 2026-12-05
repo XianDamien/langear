@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from core import coach_runtime as runtime
 from core.coach import CoachService
-from core.coach_schemas import CoachQuestion
+from core.coach_cards import save_card_draft
+from core.coach_schemas import CoachCardSave, CoachQuestion
 from core.db import get_engine
 from core.errors import DomainError
 from core.models import CoachEvent, CoachExecution, StudySession
@@ -46,6 +47,12 @@ def create_execution(session_id: UUID, body: CoachQuestion, key: IdempotencyKey,
         return CoachService(db, collection).start(session_id, body, key)
 
 
+@router.post('/coach/messages/{message_id}/card-draft/save')
+def save_coach_card_draft(message_id: UUID, body: CoachCardSave, collection: Identity):
+    with Session(get_engine(), expire_on_commit=False) as db, db.begin():
+        return save_card_draft(db, collection, message_id, body)
+
+
 @router.post('/coach/executions/{execution_id}/run')
 async def run_execution(execution_id: UUID, collection: Identity):
     with Session(get_engine(), expire_on_commit=False) as db, db.begin():
@@ -76,6 +83,8 @@ def retry_execution(execution_id: UUID, collection: Identity):
         if active:
             raise DomainError(409, 'COACH_BUSY', '请先等待当前回复。')
         snapshot = service.snapshot(run.session_id)
+        if 'target_card_id' in run.snapshot:
+            snapshot['target_card_id'] = run.snapshot['target_card_id']
         if run.target_attempt_id:
             snapshot['target_attempt'] = service.read_attempt(run, run.target_attempt_id)
         run.snapshot, run.status, run.error_code = snapshot, 'pending', None
@@ -133,7 +142,7 @@ Capability = Annotated[str, Header(alias='X-Coach-Capability')]
 
 @router.get('/internal/coach/{execution_id}/context')
 def internal_context(execution_id: UUID, token: Capability):
-    from core.coach_prompt import SYSTEM, TOOLS
+    from core.coach_prompt import CARD_TOOLS, SYSTEM, TOOLS
     from core.models import CoachMessage
     with Session(get_engine()) as db, db.begin():
         run, service = runtime.authorize(db, execution_id, token)
@@ -143,7 +152,8 @@ def internal_context(execution_id: UUID, token: Capability):
         history = [{'role': 'user' if m.kind == 'user' else 'assistant', 'text': m.text} for m in reversed(messages)]
         while len(json.dumps(history, ensure_ascii=False).encode()) > 16_000:
             history.pop(0)
-        return {'system_prompt': SYSTEM, 'tools': TOOLS, 'question': run.question, 'intent': run.intent,
+        tools = TOOLS + CARD_TOOLS if run.intent == 'question' else TOOLS
+        return {'system_prompt': SYSTEM, 'tools': tools, 'question': run.question, 'intent': run.intent,
                 'history': history, 'snapshot': run.snapshot}
 
 

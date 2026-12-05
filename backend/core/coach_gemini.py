@@ -6,7 +6,7 @@ import httpx
 from google import genai
 from google.genai import types
 from core.coach import MAX_CONTEXT_BYTES
-from core.coach_prompt import SYSTEM, TOOLS
+from core.coach_prompt import CARD_TOOLS, SYSTEM, TOOLS
 from core.config import get_settings
 from core.errors import DomainError
 
@@ -84,10 +84,13 @@ def stream_model(snapshot, context):
         options['base_url'] = settings.gemini_base_url
         options['client_args'] = {'event_hooks': {'response': [_filter_relay_comments]}}
     client = genai.Client(api_key=settings.gemini_api_key.get_secret_value(), http_options=types.HttpOptions(**options))
+    # Runtime and backend may roll independently. Advertise only draft tools supported by this Pi run.
+    available = {tool['name'] for tool in context.get('tools', [])}
+    registered = TOOLS + [tool for tool in CARD_TOOLS if tool['name'] in available]
     content, usage, response_model = [], {}, settings.gemini_model_id
     try:
         config = types.GenerateContentConfig(system_instruction=instructions, max_output_tokens=4096,
-            tools=None if prepared else [types.Tool(function_declarations=[types.FunctionDeclaration(name=t['name'], description=t['description'], parameters_json_schema=t['parameters']) for t in TOOLS])],
+            tools=None if prepared else [types.Tool(function_declarations=[types.FunctionDeclaration(name=t['name'], description=t['description'], parameters_json_schema=t['parameters']) for t in registered])],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             tool_config=None if prepared else types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode='ANY')))
         for chunk in client.models.generate_content_stream(model=settings.gemini_model_id,

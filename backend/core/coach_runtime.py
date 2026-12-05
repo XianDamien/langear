@@ -10,6 +10,8 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from core.coach import CoachService, MAX_CONTEXT_BYTES, reference
+from core.coach_cards import card_tool
+from core.coach_prompt import CARD_TOOL_NAMES
 from core.coach_schemas import CoachAnswer
 from core.config import get_settings
 from core.db import get_engine
@@ -72,6 +74,8 @@ def accept_answer(db, run, answer):
                'model_requests': run.snapshot.get('model_requests', []), 'generation': run.generation,
                'tool_events': [e for e in content_events if e['kind'].startswith('tool_')],
                'content_events': content_events}
+    if draft := run.snapshot.get('card_draft'):
+        details['card_draft'] = draft
     text = answer.text
     if summary:
         c = run.snapshot['coverage']
@@ -90,6 +94,10 @@ def accept_answer(db, run, answer):
 
 
 def tool_call(db, run, service, name, args):
+    if name in CARD_TOOL_NAMES:
+        if run.intent != 'question':
+            raise DomainError(422, 'COACH_CARD_DRAFT_INVALID', '总结本轮时不能生成卡片草稿。')
+        return card_tool(run, service, name, args)
     if name == 'get_attempt':
         if set(args) != {'attempt_id'}:
             raise DomainError(422, 'INVALID_COACH_TOOL', '无效查询参数。')

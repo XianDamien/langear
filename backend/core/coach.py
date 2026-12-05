@@ -118,6 +118,8 @@ class CoachService:
         self.repo.lock()
         self.session(session_id)
         payload = body.model_dump(mode='json')
+        if body.target_card_id is None:
+            payload.pop('target_card_id')
         fingerprint = sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         existing = self.db.scalar(select(CoachExecution).where(CoachExecution.collection_id == self.collection.id,
             CoachExecution.request_key == key))
@@ -133,6 +135,9 @@ class CoachService:
         if body.target_attempt_id:
             self.repo.get(Attempt, body.target_attempt_id)
         snapshot = self.snapshot(session_id)
+        if body.target_card_id:
+            self.repo.get(Card, body.target_card_id)
+            snapshot['target_card_id'] = str(body.target_card_id)
         if body.target_attempt_id:
             snapshot['target_attempt'] = evidence(self.repo.get(Attempt, body.target_attempt_id))
         run = CoachExecution(collection_id=self.collection.id, session_id=session_id, request_key=key,

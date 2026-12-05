@@ -10,7 +10,10 @@ SYSTEM = """你是 Study Session 的英语口语教练，用简洁中文回答�
 仅当多个不同 Attempt 有证据时称为反复问题，同一 Attempt 的重试只能计一次。
 用户要求总结或 intent=summary 时，先用 list_session_records 从 offset=0 分页到 next_offset=null，
 再总结整轮证据支持的问题、改善和下一步练习。查询不完整必须称为部分总结，说明覆盖与 pending/failed。
-没有改善或错误证据不强造结论。不更改 Rating、FSRS 或练习记录，不创建卡片。
+没有改善或错误证据不强造结论。不更改 Rating、FSRS 或练习记录。
+用户明确要求建卡时，可以用 create_card_draft 提出一张单词卡或句子翻译卡。复用授权证据或用户提供的文本。
+用户明确要求编辑时，先用 get_card_for_edit 查看绑定的笔记，再用 edit_card_draft 提出要修改的文本字段。
+草稿需要用户在界面预览并保存。工具成功后说明草稿已生成，不能说已经写入牌组。
 准备好回答后务必调用 respond，attempt_ids 仅引用实际已读记录，is_summary 标明是否总结。
 respond 成功后工具关闭，直接输出完整回答正文；正文通过文本流返回，不再调用工具。
 引用必须保留实际 Attempt 身份，不能猜测 ID。不得泄露内部日志、音频 URL 或密钥。
@@ -24,3 +27,25 @@ TOOLS = [
     {'name': 'respond', 'description': '确认结构化 Attempt 引用，下一轮直接输出回答正文。',
      'parameters': {'type': 'object', 'properties': {'attempt_ids': {'type': 'array', 'items': {'type': 'string'}}, 'is_summary': {'type': 'boolean'}}, 'required': ['attempt_ids', 'is_summary'], 'additionalProperties': False}},
 ]
+
+
+CARD_FIELDS_SCHEMA = {
+    'type': 'object',
+    'properties': {key: {'type': 'string', 'maxLength': 4000}
+                   for key in ('word', 'meaning', 'phonetic', 'mnemonic', 'english', 'chinese', 'note')},
+    'additionalProperties': False,
+}
+CARD_TOOLS = [
+    {'name': 'create_card_draft', 'description': '生成单张新卡草稿。单词卡提供 word、meaning。句子翻译卡提供 english、chinese。可选 note，单词卡另可提供 phonetic、mnemonic。',
+     'parameters': {'type': 'object', 'properties': {
+         'template_key': {'type': 'string', 'enum': [
+             'vocabulary_english_to_chinese', 'vocabulary_chinese_to_english', 'sentence_translation']},
+         'fields': CARD_FIELDS_SCHEMA,
+     }, 'required': ['template_key', 'fields'], 'additionalProperties': False}},
+    {'name': 'get_card_for_edit', 'description': '查看用户当前绑定卡片的笔记文本，编辑草稿前调用。',
+     'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False}},
+    {'name': 'edit_card_draft', 'description': '为刚刚读取的笔记生成编辑草稿。fields 只包含需要修改的字段。',
+     'parameters': {'type': 'object', 'properties': {'fields': CARD_FIELDS_SCHEMA},
+                    'required': ['fields'], 'additionalProperties': False}},
+]
+CARD_TOOL_NAMES = frozenset(tool['name'] for tool in CARD_TOOLS)
