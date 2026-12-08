@@ -7,7 +7,7 @@ import { useDecksStore } from '@/stores/decks'
 import type { DeckView } from '@/stores/decks'
 import StatsCards from '@/components/dashboard/StatsCards.vue'
 import ActivityChart from '@/components/dashboard/ActivityChart.vue'
-import RecentDecks from '@/components/dashboard/RecentDecks.vue'
+import RecentDecks, { type RecentDeck } from '@/components/dashboard/RecentDecks.vue'
 import Leaderboard from '@/components/dashboard/Leaderboard.vue'
 import ReviewLessonPicker, { type ReviewLessonOption } from '@/components/review/ReviewLessonPicker.vue'
 
@@ -15,38 +15,33 @@ const router = useRouter()
 const dashboardStore = useDashboardStore()
 const decksStore = useDecksStore()
 const { stats, weeklyTrend, leaderboard, loading, error } = storeToRefs(dashboardStore)
-const { myCourses, myCoursesTree } = storeToRefs(decksStore)
+const { myCoursesTree } = storeToRefs(decksStore)
 const coursesLoading = ref(true)
 const coursesError = ref<string | null>(null)
 const showReviewPicker = ref(false)
 
-const recentDecks = computed(() => [...myCourses.value].sort((left, right) =>
+function collectLeafDecks(nodes: DeckView[], parents: string[] = []): RecentDeck[] {
+  return nodes.flatMap(node => {
+    if (node.type === 'lesson') return [{ ...node, parentPath: parents.join(' / ') }]
+    return collectLeafDecks(node.children, [...parents, node.name])
+  })
+}
+
+const courseLeaves = computed(() => collectLeafDecks(myCoursesTree.value))
+const recentDecks = computed(() => [...courseLeaves.value].sort((left, right) =>
   (right.lastPractice ? Date.parse(right.lastPractice.at) : 0)
   - (left.lastPractice ? Date.parse(left.lastPractice.at) : 0),
 ))
 
-function collectLeafDecks(nodes: DeckView[]): DeckView[] {
-  return nodes.flatMap(node =>
-    node.children.length ? collectLeafDecks(node.children) : [node],
-  )
-}
-
 const reviewLessons = computed<ReviewLessonOption[]>(() => {
   const rowsById = new Map(decksStore.rows.map(row => [row.id, row]))
-  return collectLeafDecks(myCoursesTree.value)
-    .map(deck => {
-      const row = rowsById.get(deck.id)
-      const parents = (row?.path ?? [])
-        .slice(0, -1)
-        .map(id => rowsById.get(id)?.name)
-        .filter((name): name is string => Boolean(name))
-      return {
-        id: deck.id,
-        name: deck.name,
-        path: parents.length ? parents.join(' / ') : '我的课程',
-        due: row?.stats.review_cards ?? 0,
-      }
-    })
+  return courseLeaves.value
+    .map(deck => ({
+      id: deck.id,
+      name: deck.name,
+      path: deck.parentPath || '我的课程',
+      due: rowsById.get(deck.id)?.stats.review_cards ?? 0,
+    }))
     .filter(lesson => lesson.due > 0)
     .sort((left, right) =>
       right.due - left.due || left.name.localeCompare(right.name, 'zh-CN'),

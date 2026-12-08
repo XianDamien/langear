@@ -27,7 +27,7 @@ const emit = defineEmits<{
             {{ stats.points.toLocaleString() }}
           </div>
           <div class="text-xs text-slate-500 uppercase">
-            今日评分次数
+            累计新学卡片
           </div>
         </div>
       </div>

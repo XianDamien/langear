@@ -3,8 +3,10 @@ import { Play } from 'lucide-vue-next'
 import { templateLabels } from '@/services/content'
 import type { DeckView } from '@/stores/decks'
 
+export type RecentDeck = DeckView & { parentPath: string }
+
 defineProps<{
-  decks: DeckView[]
+  decks: RecentDeck[]
   loading?: boolean
   error?: string | null
 }>()
@@ -42,6 +44,7 @@ function progress(deck: DeckView) {
         :key="deck.id"
         class="space-y-3 border border-slate-200 bg-white p-4 transition-colors hover:border-brand-accent focus-within:border-brand-accent"
       >
+        <p v-if="deck.parentPath" class="break-words text-xs text-slate-600">{{ deck.parentPath }}</p>
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0 space-y-1">
             <h3 class="break-words text-base font-bold leading-snug text-slate-900">{{ deck.name }}</h3>

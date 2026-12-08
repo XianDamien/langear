@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import DashboardView from '@/views/DashboardView.vue'
 import RecentDecks from '@/components/dashboard/RecentDecks.vue'
+import type { DeckTreeNode, DeckTreeRow } from '@/services/content'
 import { mountWithApp } from '../../helpers/mountWithApp'
 
 vi.mock('@/components/dashboard/ActivityChart.vue', () => ({ default: { template: '<div />' } }))
@@ -16,18 +17,22 @@ const stats = {
   dailyDone: 10, todayNew: 4, todayReview: 6, todayDone: 10,
 }
 
-function row(id: string, name: string, joined: boolean, reviewCards = 2) {
+function row(id: string, name: string, joined: boolean, reviewCards = 2, parents: string[] = []): DeckTreeRow {
   return {
-    id, name, parent_id: null, kind: 'standard' as const, in_my_courses: joined,
-    depth: 0, path: [id],
-    stats: { total_cards: 5, selected_cards: 5, new_cards: 2, learning_cards: 1, review_cards: reviewCards, completed_cards: 1, due_cards: 5 },
+    id, name, parent_id: parents.at(-1) ?? null, kind: 'standard', in_my_courses: joined,
+    depth: parents.length, path: [...parents, id],
+    stats: { note_count: 5, total_cards: 5, selected_cards: 5, new_cards: 2, learning_cards: 1, review_cards: reviewCards, completed_cards: 1, due_cards: 5 },
   }
 }
 
-async function mountDashboard(reviewCards = 2, withCourses = true, additionalRows: ReturnType<typeof row>[] = []) {
+async function mountDashboard(reviewCards = 2, withCourses = true, additionalRows: DeckTreeRow[] = []) {
   const rows = withCourses
     ? [row(joinedId, '已加入的牌组', true, reviewCards), row(otherId, '未加入的牌组', false), ...additionalRows]
     : []
+  function buildTree(parentId: string | null): DeckTreeNode[] {
+    return rows.filter(deck => deck.parent_id === parentId)
+      .map(deck => ({ ...deck, children: buildTree(deck.id) }))
+  }
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -44,7 +49,7 @@ async function mountDashboard(reviewCards = 2, withCourses = true, additionalRow
         dashboard: { stats, weeklyTrend: [], heatmap: [], leaderboard: [], loading: false, error: null },
         decks: {
           rows,
-          tree: withCourses ? [{ ...row(joinedId, '已加入的牌组', true, reviewCards), children: [] }] : [],
+          tree: buildTree(null),
           cardsByDeck: {}, loading: false, saving: false, error: null,
         },
       },
@@ -62,6 +67,7 @@ describe('dashboard courses', () => {
     expect(recent.text()).toContain('已加入的牌组')
     expect(recent.text()).not.toContain('未加入的牌组')
     expect(recent.props('decks')).toMatchObject([{ id: joinedId, newCards: 2, reviewCards: 3, totalCards: 5 }])
+    expect(recent.get('li').find('p').exists()).toBe(false)
     await recent.get('button').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe(`/review/${joinedId}`)
@@ -69,25 +75,30 @@ describe('dashboard courses', () => {
   })
 
   it('puts the most recently practiced deck first and resumes its saved card', async () => {
+    const root = row('root', '英语会话', true)
+    const unit = row('unit', '单元一', false, 2, [root.id])
     const older = {
-      ...row('older', '较早练习', true),
+      ...row('older', '较早练习', true, 2, [otherId]),
       stats: {
         ...row('older', '', true).stats,
         last_practice: { at: '2026-12-06T14:00:00Z', card_id: cardId, template: 'sentence_translation', pending: false, resume_card_id: null, preview: null },
       },
     }
     const newer = {
-      ...row(recentId, '最近练习', true),
+      ...row(recentId, '最近练习', false, 2, [root.id, unit.id]),
       stats: {
         ...row(recentId, '', true).stats,
         total_cards: 12, selected_cards: 4, new_cards: 1, remaining_new_cards: 2,
         last_practice: { at: '2026-12-07T12:00:00Z', card_id: cardId, template: 'vocabulary_english_to_chinese', pending: true, resume_card_id: cardId, preview: 'journey' },
       },
     }
-    const { wrapper, router } = await mountDashboard(2, true, [older, newer])
+    const hidden = row('hidden', '未加入的同级牌组', false, 2, [otherId])
+    const { wrapper, router } = await mountDashboard(2, true, [root, unit, older, newer, hidden])
     const recent = wrapper.getComponent(RecentDecks)
     expect(recent.findAll('h3').map(title => title.text())).toEqual(['最近练习', '较早练习', '已加入的牌组'])
     const latest = recent.get('li')
+    expect(latest.get('p').text()).toBe('英语会话 / 单元一')
+    expect(recent.findAll('li')[1].get('p').text()).toBe('未加入的牌组')
     expect(latest.text()).toContain('待评分')
     expect(latest.text()).toContain('journey')
     expect(latest.get('a').attributes('href')).toBe(`/cards/${cardId}`)
