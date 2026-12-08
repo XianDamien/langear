@@ -1,12 +1,15 @@
 """Deck hierarchy, statistics and My Courses membership."""
 
+from datetime import timedelta
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from core.models import Collection, Deck, Note
+from core.models import Card, Collection, Deck, Note, utcnow
 from core.review import QUEUES
+from core.scheduling import schedule, study_day
+from core_tests.test_content_api import asset, note
 from core_tests.test_review import flip, make_note, next_card, queue, rate
 
 
@@ -165,6 +168,44 @@ def test_progress_counts_only_selected_cards_and_includes_suspended_new_cards(cl
         assert row["stats"]["selected_cards"] == 2
         assert row["stats"]["new_cards"] == 0
         assert row["stats"]["remaining_new_cards"] == 1
+
+
+def test_practice_progress_matches_the_recent_template(client, account, engine):
+    audio = asset(engine, account["collection"]["id"])
+    notes = [
+        note(client, account, {
+            "english": f"Sentence {i}.", "chinese": f"句子 {i}。", "reference_audio": audio,
+        })
+        for i in range(10)
+    ]
+    template = "sentence_retelling"
+    with Session(engine) as db, db.begin():
+        collection = db.get(Collection, UUID(account["collection"]["id"]))
+        now = utcnow()
+        for sentence in notes[:8]:
+            for item in sentence["cards"]:
+                card = db.get(Card, UUID(item["id"]))
+                for field, value in schedule(
+                    card, "easy", now - timedelta(days=30), collection, collection.scheduling_config
+                ).items():
+                    setattr(card, field, value)
+                card.due_day = study_day(now, collection.timezone)
+    opened = client.post("/api/v1/review/queues", json={
+        "scope": {"deck_id": account["deck_id"], "card_template_keys": [template]},
+    })
+    assert opened.status_code == 200, opened.text
+    current = next_card(client, opened.json()["queue_id"])
+    assert current["card"]["card_template_key"] == template
+    stats = client.get("/api/v1/decks/tree").json()["tree"][0]["stats"]
+    assert stats["last_practice"]["template"] == template
+    assert stats["selected_cards"] == 30
+    assert stats["remaining_new_cards"] == 6
+    assert stats["practice_progress"] == {
+        "template": template,
+        "selected_cards": 10,
+        "remaining_new_cards": 2,
+        "review_cards": 8,
+    }
 
 
 def test_my_courses_lists_only_joined_decks_with_statistics(client, account):

@@ -55,20 +55,25 @@ def deck_statistics(db, collection, decks):
         selected[deck.id] = None if ids is None else set(ids)
     opened, pending = _practice_positions(db, collection)
     activity = {}
+    templates = {}
+    imported_cards = set()
     preview = case(
         (CardTemplate.key == "vocabulary_english_to_chinese", Note.fields["word"].as_string()),
         (CardTemplate.key == "vocabulary_chinese_to_english", Note.fields["meaning"].as_string()),
         (CardTemplate.key == "sentence_translation", Note.fields["chinese"].as_string()),
     )
     rows = db.execute(
-        select(Card, CardTemplate.key, preview)
+        select(Card, CardTemplate.key, Note.imported, preview)
         .join(CardTemplate, Card.card_template_id == CardTemplate.id)
         .join(Note, Card.note_id == Note.id)
         .where(Card.collection_id == collection.id)
     )
-    for card, template, front_text in rows:
+    for card, template, imported, front_text in rows:
         if card.deck_id in by_deck:
             by_deck[card.deck_id].append(card)
+            templates[card.id] = template
+            if imported:
+                imported_cards.add(card.id)
             card_id = str(card.id)
             opened_at = opened.get(card_id)
             in_progress = opened_at is not None and (
@@ -97,6 +102,9 @@ def deck_statistics(db, collection, decks):
         return result
 
     today = study_day(utcnow(), collection.timezone)
+    def is_due_for_review(card):
+        return card.queue == "review" and card.due_day is not None and card.due_day <= today
+
     stats = {}
     for deck in decks:
         cards = subtree(deck.id)
@@ -119,10 +127,7 @@ def deck_statistics(db, collection, decks):
             "learning_cards": sum(
                 card.queue in ("learning", "day_learning") for card in scoped
             ),
-            "review_cards": sum(
-                card.queue == "review" and card.due_day is not None and card.due_day <= today
-                for card in scoped
-            ),
+            "review_cards": sum(is_due_for_review(card) for card in scoped),
             "completed_cards": sum(card.reps > 0 for card in scoped),
         }
         stats[deck.id]["due_cards"] = (
@@ -130,6 +135,21 @@ def deck_statistics(db, collection, decks):
             + stats[deck.id]["learning_cards"]
             + stats[deck.id]["review_cards"]
         )
+        if deck.id not in children:
+            # The dashboard starts or resumes the same card scope as Review.
+            imported_deck = (deck.deck_guid or "").startswith("legacy:")
+            template = recent["template"] if recent else "sentence_retelling" if imported_deck else None
+            practice_cards = [
+                card for card in scoped
+                if (imported_deck or card.id not in imported_cards)
+                and (template is None or templates[card.id] == template)
+            ]
+            stats[deck.id]["practice_progress"] = {
+                "template": template,
+                "selected_cards": len(practice_cards),
+                "remaining_new_cards": sum(card.type == "new" for card in practice_cards),
+                "review_cards": sum(is_due_for_review(card) for card in practice_cards),
+            }
     return stats
 
 
