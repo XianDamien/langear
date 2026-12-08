@@ -177,6 +177,7 @@ def test_manual_schedule_change_and_new_attempt_disable_correction(client, accou
 
 def test_official_sdk_bridge_preserves_audio_feedback_and_function_signatures(client, account, monkeypatch):
     from core import coach_gemini
+    from core.coach_prompt import TOOLS
     from core.config import get_settings
     from google.genai import types
     from pydantic import SecretStr
@@ -194,8 +195,10 @@ def test_official_sdk_bridge_preserves_audio_feedback_and_function_signatures(cl
     first = list(coach_gemini.stream_model(snapshot, {'messages': [{'role': 'user', 'content': 'why'}]}))
     second_messages = [{'role': 'user', 'content': 'why'}, {'role': 'assistant', 'content': first[-1]['content']},
         {'role': 'toolResult', 'toolCallId': first[-1]['content'][0]['id'], 'toolName': 'get_attempt', 'content': [{'type': 'text', 'text': 'evidence'}]}]
-    list(coach_gemini.stream_model(snapshot, {'messages': second_messages}))
+    list(coach_gemini.stream_model(snapshot, {'messages': second_messages, 'tools': TOOLS}))
     assert len(observed) == 2
+    declarations = observed[1]['config'].tools[0].function_declarations
+    assert 'list_lesson_cards' in {tool.name for tool in declarations}
     for request in observed:
         assert '"raw": [1, "evidence"]' in request['config'].system_instruction
         assert request['model'] == 'gemini-3.8-flash'

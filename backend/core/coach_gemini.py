@@ -84,9 +84,9 @@ def stream_model(snapshot, context):
         options['base_url'] = settings.gemini_base_url
         options['client_args'] = {'event_hooks': {'response': [_filter_relay_comments]}}
     client = genai.Client(api_key=settings.gemini_api_key.get_secret_value(), http_options=types.HttpOptions(**options))
-    # Runtime and backend may roll independently. Advertise only draft tools supported by this Pi run.
+    # Runtime and backend may roll independently. Advertise only tools supported by this Pi run.
     available = {tool['name'] for tool in context.get('tools', [])}
-    registered = TOOLS + [tool for tool in DRAFT_TOOLS if tool['name'] in available]
+    registered = [tool for tool in TOOLS + DRAFT_TOOLS if tool['name'] in available]
     content, usage, response_model = [], {}, settings.gemini_model_id
     try:
         config = types.GenerateContentConfig(system_instruction=instructions, max_output_tokens=4096,

@@ -96,6 +96,12 @@ def accept_answer(db, run, answer):
 
 
 def tool_call(db, run, service, name, args):
+    if name == 'list_lesson_cards':
+        offset, limit = args.get('offset', 0), args.get('limit', 30)
+        if set(args) - {'offset', 'limit'} or type(offset) is not int or offset < 0 or (
+                type(limit) is not int or not 1 <= limit <= 100):
+            raise DomainError(422, 'INVALID_COACH_TOOL', '无效课文卡片分页参数。')
+        return service.lesson_cards(run, offset, limit)
     if name in CARD_TOOL_NAMES or name in (DECK_DRAFT_TOOL, CARD_BATCH_TOOL):
         if run.intent != 'question':
             raise DomainError(422, 'COACH_DRAFT_INVALID', '总结本轮时不能生成草稿。')

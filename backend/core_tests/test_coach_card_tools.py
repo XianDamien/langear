@@ -8,12 +8,13 @@ from uuid6 import uuid7
 from core import coach_runtime
 from core.coach_runtime import accept_answer, capability
 from core.config import get_settings
-from core.models import CoachExecution
+from core.models import CoachExecution, Deck, MediaAsset
 from core_tests.test_review import make_note, next_card, queue
 
 
-def start(client, account, engine, monkeypatch, card_id=None, intent='question'):
-    session_id = next_card(client, queue(client, account))['study_session_id']
+def start(client, account, engine, monkeypatch, card_id=None, intent='question', session_id=None):
+    if session_id is None:
+        session_id = next_card(client, queue(client, account))['study_session_id']
     body = {'text': '请帮我整理这张卡', 'intent': intent}
     if card_id:
         body['target_card_id'] = card_id
@@ -206,3 +207,50 @@ def test_chat_confirmation_saves_the_batch_without_a_model_call(client, account,
     assert {card['deck_id'] for card in client.get('/api/v1/cards').json()['cards']} == {receipt['deck_id']}
     assert send_confirmation()[-1]['text'] == '当前没有可确认的草稿。'
     assert len(client.get('/api/v1/cards').json()['cards']) == 2
+
+
+def test_coach_reads_every_lesson_note_once_before_practice(client, account, engine, monkeypatch):
+    lesson_id = account['deck_id']
+    child = client.post('/api/v1/decks', json={'name': '第二段', 'parent_id': lesson_id})
+    other = client.post('/api/v1/decks', json={'name': '其他课'})
+    assert child.status_code == other.status_code == 201
+    make_note(client, account, {'word': 'elsewhere', 'meaning': '别处'}, deck_id=other.json()['id'])
+    with Session(engine) as db, db.begin():
+        collection_id = db.get(Deck, UUID(lesson_id)).collection_id
+        media = MediaAsset(collection_id=collection_id, object_key='test/lesson/reference.mp3', kind='audio')
+        db.add(media)
+        db.flush()
+        audio_id = str(media.id)
+
+    sentence = {'english': 'I missed the train.', 'chinese': '我没赶上火车。', 'note': 'missed 是过去式'}
+    response = client.post('/api/v1/notes', json={'note_type_key': 'sentence', 'deck_id': lesson_id,
+        'fields': {**sentence, 'reference_audio': audio_id}})
+    assert response.status_code == 201, response.text
+    note = response.json()
+    assert {'sentence_translation', 'sentence_retelling'} <= {c['card_template_key'] for c in note['cards']}
+    vocab = make_note(client, account, {'word': 'platform', 'meaning': '站台'}, deck_id=child.json()['id'])
+
+    # Bind the session to the lesson while restricting the practice queue to one template.
+    queue_response = client.post('/api/v1/review/queues', json={'scope': {'deck_id': lesson_id,
+        'include_descendants': False, 'card_template_keys': ['sentence_translation']}})
+    assert queue_response.status_code == 200, queue_response.text
+    session_id = next_card(client, queue_response.json()['queue_id'])['study_session_id']
+    _, run, token = start(client, account, engine, monkeypatch, session_id=session_id)
+    base = f'/api/v1/internal/coach/{run}'
+    context = client.get(base + '/context', headers={'X-Coach-Capability': token}).json()
+    assert context['snapshot']['coverage']['total'] == 0
+    assert 'list_lesson_cards' in {tool['name'] for tool in context['tools']}
+
+    assert tool(client, run, 'invalid', 'list_lesson_cards', {}).status_code == 403
+    assert tool(client, run, token, 'list_lesson_cards', {'deck_id': other.json()['id']}).status_code == 422
+    first = tool(client, run, token, 'list_lesson_cards', {'limit': 1})
+    assert first.status_code == 200, first.text
+    assert first.json()['total'] == 2
+    assert first.json()['cards'] == [{'note_id': note['id'], 'fields': sentence}]
+    assert first.json()['next_offset'] == 1
+    second = tool(client, run, token, 'list_lesson_cards', {'offset': first.json()['next_offset'], 'limit': 1})
+    assert second.status_code == 200, second.text
+    assert second.json()['cards'] == [{'note_id': vocab['id'], 'fields': vocab['fields']}]
+    assert second.json()['next_offset'] is None
+    with Session(engine) as db:
+        assert 'read_attempt_ids' not in db.get(CoachExecution, run).snapshot
