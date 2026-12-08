@@ -6,6 +6,7 @@ import {
   resourceError,
   setDeckMembership,
   type DeckPractice,
+  type DeckPracticeProgress,
   type DeckTreeNode,
   type DeckTreeRow,
   type ResourceCard,
@@ -27,6 +28,7 @@ export interface DeckView {
   newCards: number
   remainingNewCards?: number
   lastPractice?: DeckPractice | null
+  practiceProgress?: DeckPracticeProgress
   reviewCards: number
   completedCards: number
   dueCards: number
@@ -53,6 +55,7 @@ export function toView(node: DeckTreeNode): DeckView {
     newCards: node.stats.new_cards ?? 0,
     remainingNewCards: node.stats.remaining_new_cards,
     lastPractice: node.stats.last_practice,
+    practiceProgress: node.stats.practice_progress,
     reviewCards: (node.stats.review_cards ?? 0) + (node.stats.learning_cards ?? 0),
     completedCards: node.stats.completed_cards ?? 0,
     dueCards: node.stats.due_cards ?? 0,
@@ -75,6 +78,7 @@ function toFlatView(row: DeckTreeRow): DeckView {
     newCards: row.stats.new_cards ?? 0,
     remainingNewCards: row.stats.remaining_new_cards,
     lastPractice: row.stats.last_practice,
+    practiceProgress: row.stats.practice_progress,
     reviewCards: (row.stats.review_cards ?? 0) + (row.stats.learning_cards ?? 0),
     completedCards: row.stats.completed_cards ?? 0,
     dueCards: row.stats.due_cards ?? 0,

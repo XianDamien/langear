@@ -11,6 +11,14 @@ export interface DeckStats {
   completed_cards?: number
   due_cards?: number
   last_practice?: DeckPractice | null
+  practice_progress?: DeckPracticeProgress
+}
+
+export interface DeckPracticeProgress {
+  template: string | null
+  selected_cards: number
+  remaining_new_cards: number
+  review_cards: number
 }
 
 export interface DeckPractice {

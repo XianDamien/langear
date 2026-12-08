@@ -18,9 +18,16 @@ const emit = defineEmits<{
 
 const practiceTime = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 
-function progress(deck: DeckView) {
-  const total = deck.selectedCards ?? deck.totalCards
-  return total - Math.min(total, deck.remainingNewCards ?? deck.newCards)
+function selectedCards(deck: DeckView) {
+  return deck.practiceProgress?.selected_cards ?? deck.selectedCards ?? deck.totalCards
+}
+
+function newCards(deck: DeckView) {
+  return deck.practiceProgress?.remaining_new_cards ?? deck.remainingNewCards ?? deck.newCards
+}
+
+function learnedCards(deck: DeckView) {
+  return Math.max(0, selectedCards(deck) - newCards(deck))
 }
 </script>
 
@@ -48,17 +55,14 @@ function progress(deck: DeckView) {
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0 space-y-1">
             <h3 class="break-words text-base font-bold leading-snug text-slate-900">{{ deck.name }}</h3>
-            <p v-if="deck.lastPractice" class="text-xs text-slate-600">
-              {{ deck.lastPractice.pending ? '待评分' : '上次练习' }} · {{ templateLabels[deck.lastPractice.template] }} ·
+            <p v-if="deck.lastPractice" class="flex flex-wrap gap-x-2 text-xs text-slate-600">
+              <span>{{ deck.lastPractice.pending ? '待评分' : '上次练习' }}</span>
+              <span>{{ templateLabels[deck.lastPractice.template] }}</span>
               <time :datetime="deck.lastPractice.at">{{ practiceTime.format(new Date(deck.lastPractice.at)) }}</time>
             </p>
-            <RouterLink
-              v-if="deck.lastPractice"
-              :to="{ name: 'CardDetail', params: { cardId: deck.lastPractice.card_id } }"
-              class="line-clamp-2 break-words text-xs text-brand-accent underline underline-offset-2"
-            >
-              {{ deck.lastPractice.preview || '查看上次卡片' }}
-            </RouterLink>
+            <p v-else-if="deck.practiceProgress?.template" class="text-xs text-slate-600">
+              {{ templateLabels[deck.practiceProgress.template] }}
+            </p>
           </div>
           <button
             type="button"
@@ -69,16 +73,19 @@ function progress(deck: DeckView) {
             {{ deck.lastPractice ? '继续练习' : '开始练习' }}
           </button>
         </div>
-        <template v-if="(deck.selectedCards ?? deck.totalCards) > 0">
+        <template v-if="selectedCards(deck) > 0">
           <div class="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-slate-600">
-            <span>已学 {{ progress(deck) }} / {{ deck.selectedCards ?? deck.totalCards }} 张</span>
-            <span>剩余新卡 {{ deck.remainingNewCards ?? deck.newCards }} · 待复习 {{ deck.reviewCards }}</span>
+            <span>已学 {{ learnedCards(deck) }} / {{ selectedCards(deck) }} 张</span>
+            <span class="inline-flex flex-wrap gap-x-3 gap-y-1">
+              <span>剩余新卡 <strong class="font-semibold tabular-nums text-blue-600">{{ newCards(deck) }}</strong></span>
+              <span>待复习 <strong class="font-semibold tabular-nums text-emerald-600">{{ deck.practiceProgress?.review_cards ?? deck.reviewCards }}</strong></span>
+            </span>
           </div>
           <progress
             class="block h-1.5 w-full overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-slate-100 [&::-webkit-progress-value]:bg-brand-accent [&::-moz-progress-bar]:bg-brand-accent"
             :aria-label="`${deck.name}学习进度`"
-            :max="deck.selectedCards ?? deck.totalCards"
-            :value="progress(deck)"
+            :max="selectedCards(deck)"
+            :value="learnedCards(deck)"
           />
         </template>
         <p v-else class="text-xs text-slate-500">暂无选中的卡片</p>

@@ -88,8 +88,9 @@ describe('dashboard courses', () => {
       ...row(recentId, '最近练习', false, 2, [root.id, unit.id]),
       stats: {
         ...row(recentId, '', true).stats,
-        total_cards: 12, selected_cards: 4, new_cards: 1, remaining_new_cards: 2,
+        total_cards: 30, selected_cards: 30, new_cards: 6, remaining_new_cards: 6,
         last_practice: { at: '2026-12-07T12:00:00Z', card_id: cardId, template: 'vocabulary_english_to_chinese', pending: true, resume_card_id: cardId, preview: 'journey' },
+        practice_progress: { template: 'vocabulary_english_to_chinese', selected_cards: 10, remaining_new_cards: 2, review_cards: 1 },
       },
     }
     const hidden = row('hidden', '未加入的同级牌组', false, 2, [otherId])
@@ -100,10 +101,13 @@ describe('dashboard courses', () => {
     expect(latest.get('p').text()).toBe('英语会话 / 单元一')
     expect(recent.findAll('li')[1].get('p').text()).toBe('未加入的牌组')
     expect(latest.text()).toContain('待评分')
-    expect(latest.text()).toContain('journey')
-    expect(latest.get('a').attributes('href')).toBe(`/cards/${cardId}`)
+    expect(latest.text()).not.toContain('journey')
+    expect(latest.text()).not.toContain('·')
+    expect(recent.findAll('li a')).toHaveLength(0)
+    expect(latest.text()).toContain('已学 8 / 10 张')
     expect(latest.text()).toContain('剩余新卡 2')
-    expect(latest.get('progress').attributes()).toMatchObject({ max: '4', value: '2' })
+    expect(latest.text()).toContain('待复习 1')
+    expect(latest.get('progress').attributes()).toMatchObject({ max: '10', value: '8' })
     await latest.get('button').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value).toMatchObject({
