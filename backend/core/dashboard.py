@@ -13,9 +13,9 @@ legacy history row cannot double count a card that already has core Attempts.
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from core.models import Attempt, DailyActivity, Deck, utcnow
+from core.models import Attempt, Card, DailyActivity, Deck, utcnow
 from core.scheduling import effective, study_day
 
 DAY = timedelta(days=1)
@@ -137,10 +137,16 @@ def dashboard_data(db, collection):
     decks = {d.id: d for d in db.scalars(select(Deck).where(Deck.collection_id == collection.id))}
     config = effective(collection, None, decks)
     completed = daily.get(today, dict(EMPTY))
+    learned_cards = db.scalar(
+        select(func.count()).select_from(Card).where(
+            Card.collection_id == collection.id,
+            Card.type != "new",
+        )
+    )
     due = due_counts(db, collection)
     return {
         "stats": {
-            "points": completed["reviews"],
+            "points": learned_cards,
             # "待复习" is the due Review work only: a new or learning card has
             # never entered review state, so counting it here would turn the
             # number into the deck's total card count.

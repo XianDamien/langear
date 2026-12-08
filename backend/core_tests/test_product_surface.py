@@ -355,6 +355,35 @@ def test_dashboard_counts_attempts_streak_and_imported_history(client, account, 
     assert data["weeklyTrend"][-1]["sentences"] == 1
 
 
+def test_dashboard_points_count_each_learned_card_once(client, account, engine):
+    def points():
+        return client.get("/api/v1/dashboard").json()["stats"]["points"]
+
+    card = make_note(client, account)["cards"][0]
+    assert points() == 0
+    q = queue(client, account)
+    flipped = flip(client, q, next_card(client, q)).json()
+    assert points() == 0
+    assert rate(client, q, flipped, "again").status_code == 200
+    assert points() == 1
+
+    undo = client.post(f"/api/v1/review/queues/{q}/undo")
+    assert undo.status_code == 200, undo.text
+    assert points() == 0
+    assert rate(client, q, undo.json(), "again").status_code == 200
+
+    with Session(engine) as db, db.begin():
+        row = db.get(Card, UUID(card["id"]))
+        row.queue = "learning"
+        row.due_day = None
+        row.due_at = utcnow() - timedelta(seconds=1)
+    repeated = flip(client, q, next_card(client, q)).json()
+    assert rate(client, q, repeated, "easy").status_code == 200
+    stats = client.get("/api/v1/dashboard").json()["stats"]
+    assert stats["todayDone"] == 2
+    assert stats["points"] == 1
+
+
 def test_dashboard_pending_reviews_only_counts_due_review_cards(client, account, engine):
     """A brand-new card is new work, never "待复习", even with a large new limit."""
     card = make_note(client, account)["cards"][0]
@@ -377,7 +406,7 @@ def test_dashboard_pending_reviews_only_counts_due_review_cards(client, account,
 
 
 def test_dashboard_counts_imported_review_cards_as_pending(client, account, engine):
-    """Migrated content counts once it has entered review state."""
+    """Imported memory can exist without a core Attempt or legacy review log."""
     card = make_note(client, account)["cards"][0]
     with Session(engine) as db, db.begin():
         deck = db.get(Deck, UUID(account["deck_id"]))
@@ -398,8 +427,11 @@ def test_dashboard_counts_imported_review_cards_as_pending(client, account, engi
         row.queue = "review"
         row.new_position = None
         row.due_day = study_day(utcnow(), "Asia/Shanghai")
-        row.reps = 1
-    assert client.get("/api/v1/dashboard").json()["stats"]["reviewsPending"] == 1
+        row.last_reviewed_at = utcnow() - timedelta(days=100)
+    stats = client.get("/api/v1/dashboard").json()["stats"]
+    assert stats["reviewsPending"] == 1
+    assert stats["todayDone"] == 0
+    assert stats["points"] == 1
 
 
 def test_dashboard_merges_imported_days_without_double_counting(client, account, engine):
@@ -504,6 +536,7 @@ def test_dashboard_is_collection_isolated(client, account):
         ).json()
         other.headers["X-CSRF-Token"] = identity["csrf_token"]
         data = other.get("/api/v1/dashboard").json()
+        assert data["stats"]["points"] == 0
         assert data["stats"]["todayDone"] == 0
         assert data["stats"]["streakDays"] == 0
         assert other.get("/api/v1/settings").json()["default_deck_scope"] == []
