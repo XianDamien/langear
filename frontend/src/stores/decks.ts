@@ -5,6 +5,7 @@ import {
   fetchDeckTree,
   resourceError,
   setDeckMembership,
+  type DeckPractice,
   type DeckTreeNode,
   type DeckTreeRow,
   type ResourceCard,
@@ -22,7 +23,10 @@ export interface DeckView {
   inMyCourses: boolean
   sentenceCount: number
   totalCards: number
+  selectedCards?: number
   newCards: number
+  remainingNewCards?: number
+  lastPractice?: DeckPractice | null
   reviewCards: number
   completedCards: number
   dueCards: number
@@ -64,7 +68,10 @@ function toFlatView(row: DeckTreeRow): DeckView {
     inMyCourses: row.in_my_courses,
     sentenceCount: row.stats.note_count,
     totalCards: row.stats.total_cards,
+    selectedCards: row.stats.selected_cards,
     newCards: row.stats.new_cards ?? 0,
+    remainingNewCards: row.stats.remaining_new_cards,
+    lastPractice: row.stats.last_practice,
     reviewCards: (row.stats.review_cards ?? 0) + (row.stats.learning_cards ?? 0),
     completedCards: row.stats.completed_cards ?? 0,
     dueCards: row.stats.due_cards ?? 0,

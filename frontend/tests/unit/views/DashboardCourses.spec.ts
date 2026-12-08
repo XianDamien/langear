@@ -9,6 +9,8 @@ vi.mock('@/components/dashboard/ActivityChart.vue', () => ({ default: { template
 
 const joinedId = '01900000-0000-7000-8000-000000000001'
 const otherId = '01900000-0000-7000-8000-000000000002'
+const recentId = '01900000-0000-7000-8000-000000000003'
+const cardId = '01900000-0000-7000-8000-000000000004'
 const stats = {
   points: 10, reviewsPending: 4, streakDays: 3, dailyGoal: 20,
   dailyDone: 10, todayNew: 4, todayReview: 6, todayDone: 10,
@@ -22,15 +24,16 @@ function row(id: string, name: string, joined: boolean, reviewCards = 2) {
   }
 }
 
-async function mountDashboard(reviewCards = 2, withCourses = true) {
+async function mountDashboard(reviewCards = 2, withCourses = true, additionalRows: ReturnType<typeof row>[] = []) {
   const rows = withCourses
-    ? [row(joinedId, '已加入的牌组', true, reviewCards), row(otherId, '未加入的牌组', false)]
+    ? [row(joinedId, '已加入的牌组', true, reviewCards), row(otherId, '未加入的牌组', false), ...additionalRows]
     : []
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/dashboard', component: DashboardView },
       { path: '/review/:deckId', name: 'DeckReview', component: { template: '<div />' } },
+      { path: '/cards/:cardId', name: 'CardDetail', component: { template: '<div />' } },
       { path: '/library', component: { template: '<div />' } },
     ],
   })
@@ -59,16 +62,49 @@ describe('dashboard courses', () => {
     expect(recent.text()).toContain('已加入的牌组')
     expect(recent.text()).not.toContain('未加入的牌组')
     expect(recent.props('decks')).toMatchObject([{ id: joinedId, newCards: 2, reviewCards: 3, totalCards: 5 }])
-    await recent.get('.group').trigger('click')
+    await recent.get('button').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe(`/review/${joinedId}`)
+    wrapper.unmount()
+  })
+
+  it('puts the most recently practiced deck first and resumes its saved card', async () => {
+    const older = {
+      ...row('older', '较早练习', true),
+      stats: {
+        ...row('older', '', true).stats,
+        last_practice: { at: '2026-12-06T14:00:00Z', card_id: cardId, template: 'sentence_translation', pending: false, resume_card_id: null, preview: null },
+      },
+    }
+    const newer = {
+      ...row(recentId, '最近练习', true),
+      stats: {
+        ...row(recentId, '', true).stats,
+        total_cards: 12, selected_cards: 4, new_cards: 1, remaining_new_cards: 2,
+        last_practice: { at: '2026-12-07T12:00:00Z', card_id: cardId, template: 'vocabulary_english_to_chinese', pending: true, resume_card_id: cardId, preview: 'journey' },
+      },
+    }
+    const { wrapper, router } = await mountDashboard(2, true, [older, newer])
+    const recent = wrapper.getComponent(RecentDecks)
+    expect(recent.findAll('h3').map(title => title.text())).toEqual(['最近练习', '较早练习', '已加入的牌组'])
+    const latest = recent.get('li')
+    expect(latest.text()).toContain('待评分')
+    expect(latest.text()).toContain('journey')
+    expect(latest.get('a').attributes('href')).toBe(`/cards/${cardId}`)
+    expect(latest.text()).toContain('剩余新卡 2')
+    expect(latest.get('progress').attributes()).toMatchObject({ max: '4', value: '2' })
+    await latest.get('button').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value).toMatchObject({
+      path: `/review/${recentId}`, query: { template: 'vocabulary_english_to_chinese', card: cardId },
+    })
     wrapper.unmount()
   })
 
   it('shows the empty state with a library entry point', async () => {
     const { wrapper } = await mountDashboard(2, false)
     const recent = wrapper.getComponent(RecentDecks)
-    expect(recent.findAll('.group')).toHaveLength(0)
+    expect(recent.findAll('li')).toHaveLength(0)
     expect(recent.text()).toContain('还没有加入课程')
     expect(recent.get('a').attributes('href')).toBe('/library')
     wrapper.unmount()

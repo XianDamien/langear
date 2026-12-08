@@ -274,6 +274,8 @@ class ReviewService(ContentService):
         )
         if attempt:
             q.current, q.token = attempt.card_id, attempt.review_token
+        elif body.resume_card_id is not None:
+            q.current, q.token = body.resume_card_id, uuid7()
         QUEUES[self.collection.id] = q
         return {
             "queue_id": q.id,
@@ -401,6 +403,7 @@ class ReviewService(ContentService):
         pending = self.pending_for(q.scope)
         if pending:
             q.current, q.token = pending.card_id, pending.review_token
+            self.save_position(q)
             card = self.repo.get(Card, pending.card_id)
             front = self.front(card)
             front["front"] = pending.front_snapshot
@@ -417,6 +420,8 @@ class ReviewService(ContentService):
         if q.current not in [c.id for c in candidates]:
             q.current = candidates[0].id if candidates else None
             q.token = uuid7() if candidates else None
+        if q.current is not None:
+            self.save_position(q)
         card = self.repo.get(Card, q.current) if q.current else None
         return {
             "queue_id": q.id,
@@ -425,6 +430,13 @@ class ReviewService(ContentService):
             "card": self.front(card) if card else None,
             **self.counts(q, scoped_cards=scoped_cards, eligible_cards=candidates),
         }
+
+    def save_position(self, queue):
+        study = self.repo.get(StudySession, queue.study_session_id)
+        position = {**jsonable_encoder(queue.scope), "current_card_id": str(queue.current)}
+        if study.scope != position or study.updated_at < queue.started_at:
+            study.scope = position
+            study.updated_at = self.now
 
     def front(self, card):
         data = self.render(card)
@@ -700,6 +712,8 @@ class ReviewService(ContentService):
         }
         q.order = [i for i in q.order if i != card.id]
         q.current, q.token = None, None
+        study = self.repo.get(StudySession, q.study_session_id)
+        study.scope = jsonable_encoder(q.scope)
         return self.receipt(key, operation, fingerprint, response)
 
     def undo(self, queue_id, key=None):

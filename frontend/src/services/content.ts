@@ -5,10 +5,21 @@ export interface DeckStats {
   note_count: number
   selected_cards?: number
   new_cards?: number
+  remaining_new_cards?: number
   learning_cards?: number
   review_cards?: number
   completed_cards?: number
   due_cards?: number
+  last_practice?: DeckPractice | null
+}
+
+export interface DeckPractice {
+  at: string
+  card_id: string
+  template: string
+  pending: boolean
+  resume_card_id: string | null
+  preview: string | null
 }
 
 export interface ResourceDeck {

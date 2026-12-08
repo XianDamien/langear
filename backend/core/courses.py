@@ -7,10 +7,10 @@ never change with the order a learner opens subdecks.
 
 import re
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 
 from core.content import ContentService
-from core.models import Card, Deck, Note, utcnow
+from core.models import Attempt, Card, CardTemplate, Deck, Note, StudySession, utcnow
 from core.scheduling import study_day
 
 _NUMERIC_PART = re.compile(r"(\d+)")
@@ -28,21 +28,64 @@ def _sort_decks(decks):
     return sorted(decks, key=lambda deck: (deck_sort_key(deck.name), deck.name))
 
 
-def card_rows(db, collection):
-    return db.execute(
-        select(Card, Note.imported)
-        .join(Note, Card.note_id == Note.id)
-        .where(Card.collection_id == collection.id)
-    ).all()
+def _practice_positions(db, collection):
+    opened = {}
+    for scope, updated_at in db.execute(
+        select(StudySession.scope, StudySession.updated_at).where(
+            StudySession.collection_id == collection.id, StudySession.ended_at.is_(None)
+        )
+    ):
+        card_id = scope.get("current_card_id")
+        if card_id and (card_id not in opened or updated_at > opened[card_id]):
+            opened[card_id] = updated_at
+    pending = dict(db.execute(
+        select(Attempt.card_id, Attempt.created_at).where(
+            Attempt.collection_id == collection.id, Attempt.rating.is_(None)
+        )
+    ).all())
+    return opened, pending
 
 
 def deck_statistics(db, collection, decks):
     """One pass over Cards; parents aggregate their descendants."""
     by_deck = {deck.id: [] for deck in decks}
-    rows = card_rows(db, collection)
-    for card, _imported in rows:
+    selected = {}
+    for deck in decks:
+        ids = (deck.scheduling_config or {}).get("study_card_ids")
+        selected[deck.id] = None if ids is None else set(ids)
+    opened, pending = _practice_positions(db, collection)
+    activity = {}
+    preview = case(
+        (CardTemplate.key == "vocabulary_english_to_chinese", Note.fields["word"].as_string()),
+        (CardTemplate.key == "vocabulary_chinese_to_english", Note.fields["meaning"].as_string()),
+        (CardTemplate.key == "sentence_translation", Note.fields["chinese"].as_string()),
+    )
+    rows = db.execute(
+        select(Card, CardTemplate.key, preview)
+        .join(CardTemplate, Card.card_template_id == CardTemplate.id)
+        .join(Note, Card.note_id == Note.id)
+        .where(Card.collection_id == collection.id)
+    )
+    for card, template, front_text in rows:
         if card.deck_id in by_deck:
             by_deck[card.deck_id].append(card)
+            card_id = str(card.id)
+            opened_at = opened.get(card_id)
+            in_progress = opened_at is not None and (
+                card.last_reviewed_at is None or opened_at > card.last_reviewed_at
+            )
+            times = [
+                time for time in (card.last_reviewed_at, opened_at, pending.get(card.id))
+                if time is not None
+            ]
+            if times:
+                has_pending = card.id in pending
+                activity[card.id] = {
+                    "at": max(times), "card_id": card_id, "template": template,
+                    "pending": has_pending,
+                    "resume_card_id": card_id if in_progress or has_pending else None,
+                    "preview": front_text[:120] if front_text else None,
+                }
     children = {}
     for deck in decks:
         children.setdefault(deck.parent_id, []).append(deck.id)
@@ -57,17 +100,22 @@ def deck_statistics(db, collection, decks):
     stats = {}
     for deck in decks:
         cards = subtree(deck.id)
-        selected = (deck.scheduling_config or {}).get("study_card_ids")
-        scoped = (
-            cards
-            if selected is None
-            else [card for card in cards if str(card.id) in selected]
+        scoped = [
+            card for card in cards
+            if selected[card.deck_id] is None or str(card.id) in selected[card.deck_id]
+        ]
+        recent = max(
+            (activity[card.id] for card in cards if card.id in activity),
+            key=lambda practice: (practice["at"], practice["card_id"]),
+            default=None,
         )
         stats[deck.id] = {
             "total_cards": len(cards),
             "note_count": len({card.note_id for card in cards}),
             "selected_cards": len(scoped),
             "new_cards": sum(card.queue == "new" for card in scoped),
+            "remaining_new_cards": sum(card.type == "new" for card in scoped),
+            "last_practice": recent,
             "learning_cards": sum(
                 card.queue in ("learning", "day_learning") for card in scoped
             ),

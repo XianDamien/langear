@@ -20,6 +20,11 @@ const coursesLoading = ref(true)
 const coursesError = ref<string | null>(null)
 const showReviewPicker = ref(false)
 
+const recentDecks = computed(() => [...myCourses.value].sort((left, right) =>
+  (right.lastPractice ? Date.parse(right.lastPractice.at) : 0)
+  - (left.lastPractice ? Date.parse(left.lastPractice.at) : 0),
+))
+
 function collectLeafDecks(nodes: DeckView[]): DeckView[] {
   return nodes.flatMap(node =>
     node.children.length ? collectLeafDecks(node.children) : [node],
@@ -65,9 +70,11 @@ onMounted(() => {
   void loadCourses()
 })
 
-function handlePlayDeck(deckId: string) {
+function handlePlayDeck(deck: DeckView) {
   if (coursesLoading.value || coursesError.value) return
-  void router.push({ name: 'DeckReview', params: { deckId } })
+  const practice = deck.lastPractice
+  const query = practice ? { template: practice.template, card: practice.resume_card_id || undefined } : undefined
+  void router.push({ name: 'DeckReview', params: { deckId: deck.id }, query })
 }
 
 function handleReviewAll() {
@@ -102,7 +109,7 @@ function startLessonReview(deckId: string) {
       <ActivityChart :data="weeklyTrend" />
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <RecentDecks
-          :decks="myCourses"
+          :decks="recentDecks"
           :loading="coursesLoading"
           :error="coursesError"
           @play="handlePlayDeck"

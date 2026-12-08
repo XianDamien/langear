@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.models import Collection, Deck, Note
+from core.review import QUEUES
 from core_tests.test_review import flip, make_note, next_card, queue, rate
 
 
@@ -97,7 +98,73 @@ def test_deck_statistics_count_due_and_completed_cards(client, account):
     tree = client.get("/api/v1/decks/tree").json()["tree"][0]["stats"]
     assert tree["total_cards"] == 2
     assert tree["completed_cards"] == 1
+    assert tree["last_practice"]["card_id"] == flipped["attempt"]["card_id"]
+    assert tree["last_practice"]["resume_card_id"] is None
     assert tree["due_cards"] == tree["new_cards"] + tree["learning_cards"] + tree["review_cards"]
+
+
+def test_practice_position_recovers_after_queue_expiry(client, account):
+    deck_id = account["deck_id"]
+    first = make_note(client, account)["cards"][0]["id"]
+    second = make_note(client, account, {"word": "pear", "meaning": "梨"})["cards"][0]["id"]
+    template = "vocabulary_english_to_chinese"
+    scope = {"deck_id": deck_id, "card_template_keys": [template]}
+
+    opened = client.post("/api/v1/review/queues", json={"scope": scope, "resume_card_id": second})
+    assert opened.status_code == 200, opened.text
+    q = opened.json()["queue_id"]
+    current = next_card(client, q)
+    assert current["card"]["id"] == second
+
+    def last_practice():
+        return client.get("/api/v1/decks/tree").json()["decks"][0]["stats"]["last_practice"]
+
+    position = last_practice()
+    assert position.pop("at")
+    assert position == {
+        "card_id": second, "resume_card_id": second,
+        "template": template, "pending": False, "preview": "pear",
+    }
+    QUEUES.clear()
+    resumed = client.post("/api/v1/review/queues", json={"scope": scope, "resume_card_id": last_practice()["resume_card_id"]})
+    assert resumed.status_code == 200, resumed.text
+    q = resumed.json()["queue_id"]
+    assert next_card(client, q)["card"]["id"] == second
+    flipped = flip(client, q, next_card(client, q))
+    assert flipped.status_code == 200, flipped.text
+    assert last_practice()["pending"] is True
+
+    # The saved answer wins even if a stale entry asks for another card.
+    resumed = client.post("/api/v1/review/queues", json={"scope": scope, "resume_card_id": first})
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["current"]["attempt"]["id"] == flipped.json()["attempt"]["id"]
+    assert rate(client, resumed.json()["queue_id"], flipped.json(), "easy").status_code == 200
+    assert last_practice()["resume_card_id"] is None
+    assert last_practice()["pending"] is False
+
+    stale = client.post("/api/v1/review/queues", json={"scope": scope, "resume_card_id": second})
+    assert stale.status_code == 200, stale.text
+    assert next_card(client, stale.json()["queue_id"])["card"]["id"] == first
+
+
+def test_progress_counts_only_selected_cards_and_includes_suspended_new_cards(client, account):
+    root = account["deck_id"]
+    child = client.post("/api/v1/decks", json={"name": "Lesson", "parent_id": root}).json()["id"]
+    fresh = make_note(client, account, deck_id=child)["cards"][0]["id"]
+    learned = make_note(client, account, {"word": "pear", "meaning": "梨"}, deck_id=child)["cards"][0]["id"]
+    make_note(client, account, {"word": "peach", "meaning": "桃"}, deck_id=child)
+    assert client.put(f"/api/v1/decks/{child}/study-selection", json={"card_ids": [fresh, learned]}).status_code == 200
+    assert client.post(f"/api/v1/cards/{fresh}/schedule", json={"action": "suspend", "card_schedule_revision": 0}).status_code == 200
+    q = queue(client, account, child)
+    current = next_card(client, q)
+    assert current["card"]["id"] == learned
+    assert rate(client, q, flip(client, q, current).json(), "easy").status_code == 200
+    rows = client.get("/api/v1/decks/tree").json()["decks"]
+    for row in rows:
+        assert row["stats"]["total_cards"] == 3
+        assert row["stats"]["selected_cards"] == 2
+        assert row["stats"]["new_cards"] == 0
+        assert row["stats"]["remaining_new_cards"] == 1
 
 
 def test_my_courses_lists_only_joined_decks_with_statistics(client, account):

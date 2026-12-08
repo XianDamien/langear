@@ -62,6 +62,16 @@ beforeEach(() => {
   })
 })
 describe('server-backed review', () => {
+  it('loads the saved card within its original practice type from the dashboard', async () => {
+    const { wrapper } = await start(`/review/${deckA}?template=vocabulary_english_to_chinese&card=${deckB}`)
+    expect(httpPost).toHaveBeenCalledWith('/review/queues', {
+      scope: { deck_id: deckA, include_descendants: true, exclude_imported: true, card_template_keys: ['vocabulary_english_to_chinese'] },
+      resume_card_id: deckB,
+    })
+    expect(wrapper.text()).toContain('journey')
+    wrapper.unmount()
+  })
+
   it('returns to my courses from the practice header', async () => {
     const { wrapper, router, click } = await start()
     await click('返回我的课程')

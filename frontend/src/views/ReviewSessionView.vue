@@ -63,13 +63,18 @@ function loadEntry() {
     void router.replace({ name: 'MyCourses' })
     return Promise.resolve()
   }
-  return load(deckId, { template: practiceSelection() })
+  const cardId = route.query.card
+  return load(deckId, {
+    template: practiceSelection(),
+    resumeCardId: typeof cardId === 'string' && isUuid(cardId) ? cardId : undefined,
+  })
 }
 
 function confirmPracticeOptions(value: { template: ReviewTemplate }) {
   const query: Record<string, string> = { ...(route.query as Record<string, string>), practice: '1', template: value.template }
   delete query.templates
   delete query.limit
+  delete query.card
   void router.replace({ path: route.path, query })
 }
 
@@ -91,7 +96,7 @@ function closePracticeOptions() {
 }
 
 watch(
-  () => [route.params.deckId, route.query.template, route.query.practice],
+  () => [route.params.deckId, route.query.template, route.query.practice, route.query.card],
   () => {
     dialogueEntry.value = undefined
     if (!hasPracticeSelection()) {

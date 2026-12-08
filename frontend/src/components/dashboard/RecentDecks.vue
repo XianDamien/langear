@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Play } from 'lucide-vue-next'
+import { templateLabels } from '@/services/content'
 import type { DeckView } from '@/stores/decks'
 
 defineProps<{
@@ -9,9 +10,16 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
-  play: [deckId: string]
+  play: [deck: DeckView]
   retry: []
 }>()
+
+const practiceTime = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+
+function progress(deck: DeckView) {
+  const total = deck.selectedCards ?? deck.totalCards
+  return total - Math.min(total, deck.remainingNewCards ?? deck.newCards)
+}
 </script>
 
 <template>
@@ -28,29 +36,50 @@ const emit = defineEmits<{
       <p>还没有加入课程</p>
       <RouterLink to="/library" class="mt-3 inline-block text-brand-accent underline">去课程资源添加课程</RouterLink>
     </div>
-    <div v-else class="space-y-3">
-      <div
+    <ul v-else class="space-y-3">
+      <li
         v-for="deck in decks"
         :key="deck.id"
-        class="bg-white p-4 border border-slate-200 hover:border-brand-accent cursor-pointer transition-colors flex justify-between items-center group"
-        @click="emit('play', deck.id)"
+        class="space-y-3 border border-slate-200 bg-white p-4 transition-colors hover:border-brand-accent focus-within:border-brand-accent"
       >
-        <div>
-          <div class="font-bold text-lg group-hover:text-brand-accent">
-            {{ deck.name }}
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0 space-y-1">
+            <h3 class="break-words text-base font-bold leading-snug text-slate-900">{{ deck.name }}</h3>
+            <p v-if="deck.lastPractice" class="text-xs text-slate-600">
+              {{ deck.lastPractice.pending ? '待评分' : '上次练习' }} · {{ templateLabels[deck.lastPractice.template] }} ·
+              <time :datetime="deck.lastPractice.at">{{ practiceTime.format(new Date(deck.lastPractice.at)) }}</time>
+            </p>
+            <RouterLink
+              v-if="deck.lastPractice"
+              :to="{ name: 'CardDetail', params: { cardId: deck.lastPractice.card_id } }"
+              class="line-clamp-2 break-words text-xs text-brand-accent underline underline-offset-2"
+            >
+              {{ deck.lastPractice.preview || '查看上次卡片' }}
+            </RouterLink>
           </div>
-          <div class="text-sm text-slate-500">
-            <span class="dashboard-number text-slate-900">{{ deck.newCards }}</span>
-            新卡 •
-            <span class="dashboard-number text-slate-900">{{ deck.reviewCards }}</span>
-            复习
-          </div>
+          <button
+            type="button"
+            class="inline-flex shrink-0 items-center gap-1.5 border border-slate-200 px-2 py-1.5 text-xs font-semibold text-brand-accent hover:border-brand-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-accent sm:px-3"
+            @click="emit('play', deck)"
+          >
+            <Play class="h-3 w-3" fill="currentColor" aria-hidden="true" />
+            {{ deck.lastPractice ? '继续练习' : '开始练习' }}
+          </button>
         </div>
-        <Play
-          class="text-slate-400 group-hover:text-brand-accent"
-          fill="currentColor"
-        />
-      </div>
-    </div>
+        <template v-if="(deck.selectedCards ?? deck.totalCards) > 0">
+          <div class="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-slate-600">
+            <span>已学 {{ progress(deck) }} / {{ deck.selectedCards ?? deck.totalCards }} 张</span>
+            <span>剩余新卡 {{ deck.remainingNewCards ?? deck.newCards }} · 待复习 {{ deck.reviewCards }}</span>
+          </div>
+          <progress
+            class="block h-1.5 w-full overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-slate-100 [&::-webkit-progress-value]:bg-brand-accent [&::-moz-progress-bar]:bg-brand-accent"
+            :aria-label="`${deck.name}学习进度`"
+            :max="deck.selectedCards ?? deck.totalCards"
+            :value="progress(deck)"
+          />
+        </template>
+        <p v-else class="text-xs text-slate-500">暂无选中的卡片</p>
+      </li>
+    </ul>
   </div>
 </template>

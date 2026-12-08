@@ -10,6 +10,7 @@ const recoverable = new Set(['QUEUE_EXPIRED', 'CARD_SCHEDULE_CONFLICT', 'RATING_
 
 export interface ReviewLoadOptions {
   template?: ReviewTemplate
+  resumeCardId?: string
 }
 
 export function useReviewSession() {
@@ -125,9 +126,12 @@ export function useReviewSession() {
       deck.value = resource
       const imported = !!resource.deck_guid?.startsWith('legacy:')
       practiceTemplate.value = options?.template || (imported ? 'sentence_retelling' : undefined)
-      const { data } = await reviewHttp.post<ReviewQueue>('/review/queues', { scope: { deck_id: id, include_descendants: true, exclude_imported: !imported,
-        ...(practiceTemplate.value ? { card_template_keys: [practiceTemplate.value] } : {}),
-      } })
+      const { data } = await reviewHttp.post<ReviewQueue>('/review/queues', {
+        scope: { deck_id: id, include_descendants: true, exclude_imported: !imported,
+          ...(practiceTemplate.value ? { card_template_keys: [practiceTemplate.value] } : {}),
+        },
+        ...(options?.resumeCardId ? { resume_card_id: options.resumeCardId } : {}),
+      })
       if (request !== generation) return
       state.value = data.current || { ...data, review_token: null, card: null }
       if (pending) await send(request)

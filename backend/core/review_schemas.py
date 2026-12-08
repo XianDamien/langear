@@ -19,6 +19,7 @@ class Scope(Body):
 
 class QueueCreate(Body):
     scope: Scope
+    resume_card_id: UUID | None = None
 
 
 class NoInput(Body):
