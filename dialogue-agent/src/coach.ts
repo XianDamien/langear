@@ -109,7 +109,8 @@ export function createCoachRunner(): CoachRun {
           return { content: [{ type: 'text', text: '引用已保存，现在直接输出回答正文。' }], details: {} }
         } },
     ]
-    const draftToolLabels: Record<string, string> = {
+    const forwardedToolLabels: Record<string, string> = {
+      list_lesson_cards: '读取本课卡片',
       create_card_draft: '生成新卡草稿',
       get_card_for_edit: '读取当前卡片',
       edit_card_draft: '生成编辑草稿',
@@ -117,14 +118,14 @@ export function createCoachRunner(): CoachRun {
       create_cards_draft: '生成建卡草稿',
     }
     for (const { name, description, parameters } of saved.tools || []) {
-      if (!Object.hasOwn(draftToolLabels, name)) continue
+      if (!Object.hasOwn(forwardedToolLabels, name)) continue
       tools.push({
-        name, description, label: draftToolLabels[name]!,
+        name, description, label: forwardedToolLabels[name]!,
         parameters: Type.Unsafe(parameters),
         execute: async (_id, args) => {
           const response = await call('tool', { name, arguments: args })
           const result = await response.json()
-          if (!response.ok) throw new Error(result.error?.message || '卡片草稿工具未完成。')
+          if (!response.ok) throw new Error(result.error?.message || '卡片工具未完成。')
           return { content: [{ type: 'text', text: JSON.stringify(result) }], details: {} }
         },
       })
@@ -135,6 +136,11 @@ export function createCoachRunner(): CoachRun {
           usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: 'stop', timestamp: Date.now() })
     const agent = new Agent({ initialState: { model, tools, messages, systemPrompt: saved.system_prompt },
       streamFn, toolExecution: 'sequential', shouldStopAfterTurn: () => ++turns >= 16 })
+    const toolSummaries: Record<string, string> = {
+      get_attempt: '已读取授权练习记录。',
+      list_session_records: '已读取授权练习记录。',
+      list_lesson_cards: '已读取本课卡片。',
+    }
     agent.subscribe(event => {
       if ('toolName' in event && event.toolName !== 'respond') {
         const label = tools.find(tool => tool.name === event.toolName)?.label || event.toolName
@@ -143,7 +149,7 @@ export function createCoachRunner(): CoachRun {
         if (event.type === 'tool_execution_update') emit({ kind: 'tool_update', data })
         if (event.type === 'tool_execution_end') emit({ kind: event.isError ? 'tool_error' : 'tool_end',
           data: { ...data, status: event.isError ? 'failed' : 'completed',
-            summary: event.isError ? '工具未完成。' : Object.hasOwn(draftToolLabels, event.toolName) ? '操作完成。' : '已读取授权练习记录。' } })
+            summary: event.isError ? '工具未完成。' : toolSummaries[event.toolName] || '操作完成。' } })
       }
     })
     const abort = () => agent.abort()

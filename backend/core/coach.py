@@ -3,12 +3,14 @@ from hashlib import sha256
 import json
 from uuid import UUID
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
+from core.content import ContentService
 from core.errors import DomainError
-from core.models import Attempt, Card, CoachMessage, CoachExecution, StudySession, utcnow
+from core.models import Attempt, Card, CoachMessage, CoachExecution, Deck, Note, StudySession, utcnow
 from core.repository import ContentRepository
 
 MAX_CONTEXT_BYTES = 180_000
+LESSON_PAGE_TARGET_BYTES = 48_000
 
 
 def reference(attempt):
@@ -165,3 +167,36 @@ class CoachService:
         attempts = self.attempts(run.session_id)
         return {'records': [evidence(a) for a in attempts[offset:offset+limit]],
                 'total': len(attempts), 'next_offset': offset+limit if offset+limit < len(attempts) else None}
+
+    def lesson_cards(self, run, offset, limit):
+        deck = self.repo.get(Deck, self.session(run.session_id).deck_id)
+        deck_ids = self.repo.descendants(deck.id)
+        membership = select(Card.id).where(
+            Card.collection_id == Note.collection_id,
+            Card.note_id == Note.id,
+            or_(Card.deck_id.in_(deck_ids), Card.original_deck_id.in_(deck_ids)),
+        ).exists()
+        scope = (Note.collection_id == self.collection.id, membership)
+        total = self.db.scalar(select(func.count()).select_from(Note).where(*scope))
+        if offset >= total:
+            return {'lesson': deck.name, 'cards': [], 'total': total, 'next_offset': None}
+        notes = self.db.scalars(select(Note).where(*scope).order_by(Note.id).offset(offset).limit(limit))
+        content = ContentService(self.db, self.collection)
+        text_fields = {}
+        cards, page_bytes = [], 0
+        for note in notes:
+            if note.note_type_id not in text_fields:
+                text_fields[note.note_type_id] = [
+                    field.key for field in content.fields_for(note.note_type_id) if field.kind == 'text'
+                ]
+            fields = {key: note.fields[key] for key in text_fields[note.note_type_id] if key in note.fields}
+            card = {'note_id': str(note.id), 'fields': fields}
+            card_bytes = len(json.dumps(card, ensure_ascii=False).encode())
+            # Keep the whole note even when it needs a page of its own.
+            if cards and page_bytes + card_bytes > LESSON_PAGE_TARGET_BYTES:
+                break
+            cards.append(card)
+            page_bytes += card_bytes
+        end = offset + len(cards)
+        return {'lesson': deck.name, 'cards': cards, 'total': total,
+                'next_offset': end if cards and end < total else None}
