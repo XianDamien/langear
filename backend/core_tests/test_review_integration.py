@@ -286,3 +286,72 @@ def test_batched_deck_counts_match_individual_queue_rules(client, account, engin
         assert expected[ids[2]]['learning_remaining'] == 1
         assert expected[ids[3]]['new_remaining'] == 0
         assert expected[ids[4]]['empty_reason'] == 'no_cards'
+
+
+@pytest.mark.parametrize('action, expected', [('bury', 'buried_user'), ('suspend', 'suspended')])
+def test_schedule_current_advances_without_rebuilding_queue(client, account, engine, action, expected):
+    make_note(client, account)
+    make_note(client, account)
+    q = queue(client, account)
+    current = next_card(client, q)
+    path = f'/api/v1/review/queues/{q}/schedule'
+    body = {'action': action, 'card_id': current['card']['id'],
+            'card_schedule_revision': current['card']['card_schedule_revision'],
+            'review_token': current['review_token']}
+    conflict = client.post(path, json={**body, 'card_schedule_revision': 999})
+    assert conflict.json()['error']['code'] == 'CARD_SCHEDULE_CONFLICT'
+    assert next_card(client, q) == current
+    response = client.post(path, json=body)
+    assert response.status_code == 200, response.text
+    advanced = response.json()
+    assert advanced == next_card(client, q)
+    assert advanced['study_session_id'] == current['study_session_id']
+    assert advanced['card']['id'] != body['card_id']
+    assert 'back' not in advanced['card']
+    assert advanced['new_remaining'] == 1
+    with Session(engine) as db:
+        card = db.get(Card, UUID(body['card_id']))
+        assert card.queue == expected
+        assert card.schedule_revision == body['card_schedule_revision'] + 1
+    # A lost response can be retried, but the old token cannot skip another card.
+    assert client.post(path, json=body).json() == advanced
+    stale = client.post(path, json={**body, 'card_id': advanced['card']['id']})
+    assert stale.json()['error']['code'] == 'REVIEW_TOKEN_INVALID'
+    assert next_card(client, q) == advanced
+    last = client.post(path, json={**body, 'card_id': advanced['card']['id'],
+                                  'review_token': advanced['review_token']}).json()
+    assert last['card'] is None and last['new_remaining'] == 0
+
+
+def test_schedule_current_protects_pending_answer(client, account):
+    make_note(client, account)
+    q = queue(client, account)
+    current = next_card(client, q)
+    saved = flip(client, q, current).json()
+    response = client.post(f'/api/v1/review/queues/{q}/schedule', json={
+        'action': 'bury', 'card_id': current['card']['id'], 'card_schedule_revision': 0,
+        'review_token': current['review_token'],
+    })
+    assert response.status_code == 409
+    assert next_card(client, q)['attempt']['id'] == saved['attempt']['id']
+
+
+def test_rating_can_return_current_next_card_on_replay(client, account):
+    from uuid6 import uuid7
+    make_note(client, account)
+    make_note(client, account)
+    q = queue(client, account)
+    first = flip(client, q, next_card(client, q)).json()
+    path = f"/api/v1/review/queues/{q}/attempts/{first['attempt']['id']}/rating"
+    headers = {'Idempotency-Key': str(uuid7())}
+    body = {'rating': 'easy', 'card_schedule_revision': first['card_schedule_revision']}
+    rated = client.put(path + '?include_next=true', headers=headers, json=body).json()
+    assert rated['next'] == next_card(client, q)
+    assert rated['next']['can_undo']
+    assert rated['next']['new_remaining'] == 1
+    assert 'next' not in client.put(path, headers=headers, json=body).json()
+    second = flip(client, q, rated['next']).json()
+    assert rate(client, q, second, 'easy').status_code == 200
+    replay = client.put(path + '?include_next=true', headers=headers, json=body).json()
+    assert replay['next'] == next_card(client, q)
+    assert replay['next']['card'] is None

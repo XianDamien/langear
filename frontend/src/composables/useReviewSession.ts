@@ -70,14 +70,17 @@ export function useReviewSession() {
       if (request === generation) poll(request, count + 1)
     }, 5000)
   }
-  async function next(request = generation) {
-    const { data } = await reviewHttp.get<ReviewNext>(`/review/queues/${state.value!.queue_id}/next`)
+  function showNext(data: ReviewNext, request: number, allowDialogue = true) {
     if (request !== generation) return
     state.value = data
-    if (!data.card && roundAttemptIds.size && !completedRound.value) {
+    if (allowDialogue && !data.card && roundAttemptIds.size && !completedRound.value) {
       completedRound.value = { deck_id: deckId, review_queue_id: data.queue_id, entry_key: roundKey, attempt_ids: [...roundAttemptIds] }
     }
     poll(request)
+  }
+  async function next(request = generation) {
+    const { data } = await reviewHttp.get<ReviewNext>(`/review/queues/${state.value!.queue_id}/next`)
+    showNext(data, request)
   }
   async function send(request = generation) {
     const write = pending
@@ -92,16 +95,19 @@ export function useReviewSession() {
       poll(request)
     } else {
       actionStatus.value = '正在保存评分…'
-      await reviewHttp.put(`/review/queues/${queue}/attempts/${write.attemptId}/rating`, write.body, { headers: { 'Idempotency-Key': write.key } })
+      const { data } = await reviewHttp.put<{ next?: ReviewNext }>(`/review/queues/${queue}/attempts/${write.attemptId}/rating`, write.body, {
+        headers: { 'Idempotency-Key': write.key }, params: { include_next: true },
+      })
       if (request !== generation) return
       roundAttemptIds.add(write.attemptId)
       remember(null)
+      if (data.next) return showNext(data.next, request)
       retryAction = () => next()
       actionStatus.value = '评分已保存，正在加载下一张…'
       await next(request)
     }
   }
-  async function load(id: string, options?: ReviewLoadOptions) {
+  async function load(id: string, options?: ReviewLoadOptions, recovering = false) {
     const request = ++generation
     completedRound.value = undefined
     roundAttemptIds.clear()
@@ -117,7 +123,7 @@ export function useReviewSession() {
     retryAction = null
     loading.value = true
     busy.value = false
-    actionStatus.value = ''
+    actionStatus.value = recovering ? '正在恢复复习队列…' : '正在加载卡片…'
     error.value = ''
     needsRecovery.value = false
     try {
@@ -134,6 +140,7 @@ export function useReviewSession() {
       })
       if (request !== generation) return
       state.value = data.current || { ...data, review_token: null, card: null }
+      if (pending?.kind === 'rating') return await send(request)
       if (pending) await send(request)
       await next(request)
     } catch (cause) { if (request === generation) fail(cause) }
@@ -186,10 +193,15 @@ export function useReviewSession() {
   }
   async function schedule(action: 'bury' | 'suspend') {
     const current = state.value
-    if (!current?.card || current.attempt) return
+    const card = current?.card
+    if (!card || !current.review_token || current.attempt) return
+    const request = generation
     await perform(async () => {
-      await reviewHttp.post(`/cards/${current.card!.id}/schedule`, { action, card_schedule_revision: current.card!.card_schedule_revision })
-      await load(entry.id, entry.options)
+      actionStatus.value = action === 'bury' ? '正在跳过此卡…' : '正在暂停此卡…'
+      const { data } = await reviewHttp.post<ReviewNext>(`/review/queues/${current.queue_id}/schedule`, {
+        action, card_id: card.id, review_token: current.review_token, card_schedule_revision: card.card_schedule_revision,
+      })
+      showNext(data, request, false)
     })
   }
   async function retryProcessing() {
@@ -204,14 +216,14 @@ export function useReviewSession() {
     })
   }
   async function retry() {
-    if (needsRecovery.value || !state.value) return load(entry.id, entry.options)
+    if (needsRecovery.value || !state.value) return load(entry.id, entry.options, needsRecovery.value)
     return perform(pending ? () => send() : retryAction || (() => next()))
   }
   async function refreshCurrent() {
     try { await next() }
     catch (cause) {
       fail(cause)
-      if (reviewErrorCode(cause) === 'QUEUE_EXPIRED') await load(entry.id, entry.options)
+      if (reviewErrorCode(cause) === 'QUEUE_EXPIRED') await load(entry.id, entry.options, true)
     }
   }
   onBeforeUnmount(() => { generation++; clearTimeout(pollTimer) })

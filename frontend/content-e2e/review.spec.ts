@@ -46,7 +46,8 @@ test('真实 Review：五种卡片、评分、幂等重试、刷新、撤销、�
   await expect(page.getByText('记忆联想', { exact: true })).toBeVisible()
   const keys: string[] = []
   let failResponse = true
-  await page.route('**/review/queues/*/attempts/*/rating', async route => {
+  const ratingPath = '**/review/queues/*/attempts/*/rating*'
+  await page.route(ratingPath, async route => {
     keys.push(route.request().headers()['idempotency-key'] || '')
     const response = await route.fetch()
     if (failResponse) { failResponse = false; await route.abort('connectionreset') }
@@ -58,7 +59,7 @@ test('真实 Review：五种卡片、评分、幂等重试、刷新、撤销、�
   await expect(page.getByTestId('review-empty')).toBeVisible()
   expect(keys).toHaveLength(2)
   expect(keys[0]).toBe(keys[1])
-  await page.unroute('**/review/queues/*/attempts/*/rating')
+  await page.unroute(ratingPath)
   await page.getByRole('button', { name: '撤回上一张', exact: true }).click()
   await expect(page.getByTestId('rate-good')).toBeEnabled()
   await expect(page.getByText('记忆联想', { exact: true })).toBeVisible()

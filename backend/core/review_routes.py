@@ -11,7 +11,7 @@ from core import auth
 from core.db import get_engine
 from core.models import Collection
 from core.review import QUEUES, RUNTIME_LOCK, ReviewService
-from core.review_schemas import CorrectRating, Flip, QueueCreate, Rate, ScheduleAction, SchedulingPatch
+from core.review_schemas import CorrectRating, Flip, QueueCreate, Rate, ScheduleAction, ScheduleCurrent, SchedulingPatch
 
 router = APIRouter(prefix="/api/v1")
 Identity = Annotated[Collection, Depends(auth.identity)]
@@ -62,8 +62,15 @@ def rate(
     body: Rate,
     key: IdempotencyKey,
     collection: Identity,
+    include_next: bool = False,
 ):
-    return transact(collection, "rate", queue_id, attempt_id, body, key)
+    operation = "rate_and_next" if include_next else "rate"
+    return transact(collection, operation, queue_id, attempt_id, body, key)
+
+
+@router.post("/review/queues/{queue_id}/schedule")
+def schedule_current(queue_id: UUID, body: ScheduleCurrent, collection: Identity):
+    return transact(collection, "schedule_current", queue_id, body)
 
 
 @router.post("/review/queues/{queue_id}/undo")

@@ -190,7 +190,7 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
         role="status"
         class="py-20 text-slate-500"
       >
-        正在恢复复习队列…
+        {{ actionStatus }}
       </p>
       <div
         v-if="error"
@@ -330,7 +330,7 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
               :disabled="busy || !!error"
               @click="flip()"
             >
-              {{ busy ? '保存中…' : '显示答案' }}
+              显示答案
             </RetroButton>
             <ReviewRatingButtons
               v-else

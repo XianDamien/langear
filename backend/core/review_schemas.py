@@ -60,6 +60,12 @@ class ScheduleAction(Body):
     card_schedule_revision: int = Field(ge=0)
 
 
+class ScheduleCurrent(ScheduleAction):
+    action: Literal["suspend", "bury"]
+    card_id: UUID
+    review_token: UUID
+
+
 class SchedulingPatch(Body):
     overrides: dict
 

@@ -58,6 +58,7 @@ class RuntimeQueue:
     current: UUID | None = None
     token: UUID | None = None
     undo: dict | None = None
+    last_schedule: dict | None = None
 
 
 QUEUES = {}
@@ -632,6 +633,11 @@ class ReviewService(ContentService):
             .execution_options(populate_existing=True)
         )
 
+    def rate_and_next(self, queue_id, attempt_id, body, key):
+        # Only the rating is durable. A replay must read the live queue position.
+        result = self.rate(queue_id, attempt_id, body, key)
+        return {**result, "next": self.next(queue_id)}
+
     def rate(self, queue_id, attempt_id, body, key):
         q = self.queue(queue_id)
         operation = "rating:" + str(attempt_id)
@@ -768,7 +774,26 @@ class ReviewService(ContentService):
         response = self.flipped(attempt)
         return self.receipt(key, "undo", fingerprint, response) if key else response
 
+    def schedule_current(self, queue_id, body):
+        q = self.queue(queue_id)
+        # Retrying the same token after a lost response must not skip a second card.
+        operation = body.model_dump()
+        if q.last_schedule == operation:
+            return self.next(queue_id)
+        if (q.current, q.token) != (body.card_id, body.review_token) or self.pending():
+            conflict("REVIEW_TOKEN_INVALID")
+        self._apply_schedule(body.card_id, body)
+        self.db.flush()
+        q.last_schedule = operation
+        q.current, q.token, q.undo = None, None, None
+        return self.next(queue_id)
+
     def change_schedule(self, card_id, body):
+        card = self._apply_schedule(card_id, body)
+        QUEUES.pop(self.collection.id, None)
+        return self.render(card)
+
+    def _apply_schedule(self, card_id, body):
         card = self.lock_card(card_id)
         if card.schedule_revision != body.card_schedule_revision:
             conflict("CARD_SCHEDULE_CONFLICT")
@@ -788,8 +813,7 @@ class ReviewService(ContentService):
                 conflict("CARD_SCHEDULE_CONFLICT")
             card.queue, card.buried_on_day = restored_queue(card), None
         card.schedule_revision += 1
-        QUEUES.pop(self.collection.id, None)
-        return self.render(card)
+        return card
 
     def get_attempt(self, attempt_id):
         return self.attempt_data(self.repo.get(Attempt, attempt_id))

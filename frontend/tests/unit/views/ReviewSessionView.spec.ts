@@ -45,6 +45,7 @@ beforeEach(() => {
   httpGet.mockImplementation(async path => ({ data: path.startsWith('/decks/') ? { id: path.split('/')[2], name: 'Practice' } : path.startsWith('/media-assets') ? { url: '/reference.wav' } : current }))
   httpPost.mockImplementation(async (path, body) => {
     if (path === '/review/queues') return { data: { ...counts, queue_id: 'q', current: null } }
+    if (path.endsWith('/schedule')) return { data: current }
     if (path.endsWith('/flip')) {
       attempt.input_snapshot = (body as { input: unknown }).input
       current = { ...current, attempt, card_schedule_revision: 0, rating_options: options, can_undo: false }
@@ -62,6 +63,79 @@ beforeEach(() => {
   })
 })
 describe('server-backed review', () => {
+  it.each([
+    ['今日跳过', '正在跳过此卡…', 'bury'],
+    ['暂停此卡', '正在暂停此卡…', 'suspend'],
+  ])('advances in a single request without recovery messaging after %s', async (action, saving, operation) => {
+    const { wrapper, click } = await start()
+    httpGet.mockClear()
+    httpPost.mockClear()
+    let finishSchedule!: (value: { data: object }) => void
+    httpPost.mockImplementationOnce(() => new Promise(resolve => { finishSchedule = resolve }))
+    await click(action)
+    expect(wrapper.get('[data-testid="review-action-status"]').text()).toBe(saving)
+    expect(wrapper.text()).not.toContain('正在恢复复习队列')
+    expect(wrapper.text()).toContain('journey')
+    expect(wrapper.get('[aria-label="卡片操作"]').findAll('button').every(button => button.element.disabled)).toBe(true)
+    await click(action)
+    finishSchedule({ data: { ...counts, queue_id: 'q', review_token: 'next', card: { ...card, id: 'b', front: { word: 'arrival' } } } })
+    await flushPromises()
+    expect(httpPost).toHaveBeenCalledExactlyOnceWith('/review/queues/q/schedule', {
+      action: operation, card_id: 'a', review_token: 'token', card_schedule_revision: 0,
+    })
+    expect(httpGet).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('arrival')
+    expect(wrapper.find('[data-testid="review-action-status"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('retries a lost skip response with the original token and ignores late responses after navigation', async () => {
+    const { wrapper, click, router } = await start()
+    httpPost.mockRejectedValueOnce(new Error('offline'))
+    await click('今日跳过')
+    const original = httpPost.mock.calls.at(-1)
+    expect(wrapper.get('[role="alert"]').text()).toContain('offline')
+    let finishRetry!: (value: { data: object }) => void
+    httpPost.mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve }))
+    await click('重试')
+    expect(httpPost.mock.calls.at(-1)).toEqual(original)
+    await router.push(`/review/${deckB}?practice=1`)
+    await flushPromises()
+    finishRetry({ data: { ...counts, queue_id: 'q', card: null, review_token: null } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('journey')
+    expect(wrapper.find('[data-testid="review-empty"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('uses the next card from the rating response without a second request', async () => {
+    const { wrapper, click } = await start()
+    await click('显示答案')
+    httpGet.mockClear()
+    httpPut.mockResolvedValueOnce({ data: { attempt_id: 'attempt', rating: 'good', next: {
+      ...counts, queue_id: 'q', review_token: 'next', card: { ...card, id: 'b', front: { word: 'arrival' } },
+    } } })
+    await wrapper.get('[data-testid="rate-good"]').trigger('click')
+    await flushPromises()
+    expect(httpPut).toHaveBeenCalledWith('/review/queues/q/attempts/attempt/rating', expect.anything(),
+      expect.objectContaining({ params: { include_next: true } }))
+    expect(httpGet).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('arrival')
+    wrapper.unmount()
+  })
+
+  it('shows ordinary loading when switching practice types', async () => {
+    const { wrapper, router } = await start()
+    let finishDeck!: (value: { data: object }) => void
+    httpGet.mockImplementationOnce(() => new Promise(resolve => { finishDeck = resolve }))
+    await router.replace({ query: { template: 'sentence_dictation' } })
+    await flushPromises()
+    expect(wrapper.get('main [role="status"]').text()).toBe('正在加载卡片…')
+    finishDeck({ data: { id: deckA, name: 'Practice' } })
+    await flushPromises()
+    wrapper.unmount()
+  })
+
   it('loads the saved card within its original practice type from the dashboard', async () => {
     const { wrapper } = await start(`/review/${deckA}?template=vocabulary_english_to_chinese&card=${deckB}`)
     expect(httpPost).toHaveBeenCalledWith('/review/queues', {
@@ -135,10 +209,11 @@ describe('server-backed review', () => {
     const skipped = await start()
     httpPost.mockImplementationOnce(async () => {
       current = { ...current, card: null, empty_reason: 'no_cards' }
-      return { data: {} }
+      return { data: current }
     })
     await skipped.click('今日跳过')
     expect(skipped.wrapper.find('[data-testid="dialogue-modal"]').exists()).toBe(false)
+    expect(skipped.wrapper.find('[data-testid="review-empty"]').exists()).toBe(true)
     skipped.wrapper.unmount()
   })
 
@@ -165,8 +240,10 @@ describe('server-backed review', () => {
     expect(router.currentRoute.value.query.template).toBe('sentence_dictation')
     expect(router.currentRoute.value.query.templates).toBeUndefined()
     expect(httpPost).toHaveBeenLastCalledWith('/review/queues', scope('sentence_dictation'))
+    const queues = httpPost.mock.calls.filter(([path]) => path === '/review/queues')
     await click('今日跳过')
-    expect(httpPost).toHaveBeenLastCalledWith('/review/queues', scope('sentence_dictation'))
+    expect(httpPost.mock.calls.filter(([path]) => path === '/review/queues')).toEqual(queues)
+    expect(httpPost).toHaveBeenLastCalledWith('/review/queues/q/schedule', expect.objectContaining({ action: 'bury' }))
     wrapper.unmount()
     const refreshed = await start(`/review/${deckA}?template=sentence_dictation`)
     expect(httpPost).toHaveBeenLastCalledWith('/review/queues', scope('sentence_dictation'))
@@ -273,9 +350,9 @@ describe('server-backed review', () => {
     current.card = { ...card, card_template_key: template }
     const view = await start()
     await view.click('今日跳过')
-    expect(httpPost).toHaveBeenCalledWith('/cards/a/schedule', { action: 'bury', card_schedule_revision: 0 })
+    expect(httpPost).toHaveBeenCalledWith('/review/queues/q/schedule', { card_id: 'a', review_token: 'token', action: 'bury', card_schedule_revision: 0 })
     await view.click('暂停此卡')
-    expect(httpPost).toHaveBeenCalledWith('/cards/a/schedule', { action: 'suspend', card_schedule_revision: 0 })
+    expect(httpPost).toHaveBeenCalledWith('/review/queues/q/schedule', { card_id: 'a', review_token: 'token', action: 'suspend', card_schedule_revision: 0 })
     expect(view.wrapper.find('[data-testid="card-front-container"]').exists()).toBe(true)
     view.wrapper.unmount()
   })
@@ -350,7 +427,12 @@ describe('server-backed review', () => {
     const { wrapper, click, router } = await start()
     httpPost.mockRejectedValueOnce({ isAxiosError: true, response: { data: { error: { code: 'QUEUE_EXPIRED' } } } })
     await click('显示答案')
+    let finishRecovery!: (value: { data: object }) => void
+    httpGet.mockImplementationOnce(() => new Promise(resolve => { finishRecovery = resolve }))
     await click('恢复队列')
+    expect(wrapper.get('main [role="status"]').text()).toBe('正在恢复复习队列…')
+    finishRecovery({ data: { id: deckA, name: 'Practice' } })
+    await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     let release!: (value: { data: ReviewNext }) => void
     httpGet.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
