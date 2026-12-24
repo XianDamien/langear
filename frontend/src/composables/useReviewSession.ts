@@ -197,7 +197,7 @@ export function useReviewSession() {
     if (!card || !current.review_token || current.attempt) return
     const request = generation
     await perform(async () => {
-      actionStatus.value = action === 'bury' ? '正在跳过此卡…' : '正在暂停此卡…'
+      actionStatus.value = ''
       const { data } = await reviewHttp.post<ReviewNext>(`/review/queues/${current.queue_id}/schedule`, {
         action, card_id: card.id, review_token: current.review_token, card_schedule_revision: card.card_schedule_revision,
       })

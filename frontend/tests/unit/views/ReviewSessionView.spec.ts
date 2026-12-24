@@ -64,19 +64,21 @@ beforeEach(() => {
 })
 describe('server-backed review', () => {
   it.each([
-    ['今日跳过', '正在跳过此卡…', 'bury'],
-    ['暂停此卡', '正在暂停此卡…', 'suspend'],
-  ])('advances in a single request without recovery messaging after %s', async (action, saving, operation) => {
+    ['今日跳过', 'bury'],
+    ['暂停此卡', 'suspend'],
+  ])('keeps the card unchanged while advancing in a single request after %s', async (action, operation) => {
     const { wrapper, click } = await start()
+    const before = wrapper.get('main').text()
+    const front = wrapper.get('[data-testid="card-front-container"]').element
     httpGet.mockClear()
     httpPost.mockClear()
     let finishSchedule!: (value: { data: object }) => void
     httpPost.mockImplementationOnce(() => new Promise(resolve => { finishSchedule = resolve }))
     await click(action)
-    expect(wrapper.get('[data-testid="review-action-status"]').text()).toBe(saving)
-    expect(wrapper.text()).not.toContain('正在恢复复习队列')
-    expect(wrapper.text()).toContain('journey')
-    expect(wrapper.get('[aria-label="卡片操作"]').findAll('button').every(button => button.element.disabled)).toBe(true)
+    expect(wrapper.find('main [role="status"]').exists()).toBe(false)
+    expect(wrapper.get('main').text()).toBe(before)
+    expect(wrapper.get('[data-testid="card-front-container"]').element).toBe(front)
+    expect(wrapper.get('main').element.inert).toBe(true)
     await click(action)
     finishSchedule({ data: { ...counts, queue_id: 'q', review_token: 'next', card: { ...card, id: 'b', front: { word: 'arrival' } } } })
     await flushPromises()
@@ -85,6 +87,7 @@ describe('server-backed review', () => {
     })
     expect(httpGet).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('arrival')
+    expect(wrapper.get('main').element.inert).toBe(false)
     expect(wrapper.find('[data-testid="review-action-status"]').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -98,6 +101,7 @@ describe('server-backed review', () => {
     let finishRetry!: (value: { data: object }) => void
     httpPost.mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve }))
     await click('重试')
+    expect(wrapper.find('main [role="status"]').exists()).toBe(false)
     expect(httpPost.mock.calls.at(-1)).toEqual(original)
     await router.push(`/review/${deckB}?practice=1`)
     await flushPromises()

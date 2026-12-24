@@ -40,6 +40,9 @@ async function returnFromCorrection() {
   await refreshCurrent()
 }
 
+// Block interaction during a silent card change without flashing disabled styles.
+const switchingCard = computed(() => busy.value && !actionStatus.value)
+const controlsBusy = computed(() => busy.value && !switchingCard.value)
 const isVocabulary = computed(() => current.value?.card_template_key.startsWith('vocabulary_'))
 const wordAnswer = computed(() => ({
   english: current.value?.back.word || '', chinese: current.value?.back.meaning,
@@ -119,14 +122,17 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
     :class="isVocabulary || !current ? 'min-h-screen' : 'h-[100dvh] overflow-hidden'"
     data-testid="deck-review"
   >
-    <header class="sticky top-0 z-10 flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-200 bg-brand-panel px-4 py-3">
+    <header
+      :inert="switchingCard"
+      class="sticky top-0 z-10 flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-200 bg-brand-panel px-4 py-3"
+    >
       <div class="flex min-w-0 flex-1 items-center gap-3">
         <RetroButton
           variant="ghost"
           size="sm"
           :icon="ArrowLeft"
           class="shrink-0 whitespace-nowrap text-slate-500"
-          :disabled="busy"
+          :disabled="controlsBusy"
           @click="router.push({ name: 'MyCourses' })"
         >
           返回我的课程
@@ -182,6 +188,7 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
     />
     <main
       v-show="!historical"
+      :inert="switchingCard"
       class="mx-auto flex w-full flex-1 flex-col items-center px-4 py-4"
       :class="isVocabulary || !current ? 'justify-center sm:max-w-3xl' : 'min-h-0 max-w-6xl'"
     >
@@ -266,14 +273,14 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
           :key="state?.review_token || current.id"
           :card="current"
           :is-flipped="flipped"
-          :busy="busy || !!error"
+          :busy="controlsBusy || !!error"
           :attempt="state?.attempt"
           @flip="flip"
         >
           <template #toolbar>
             <ReviewCardActions
               v-if="!flipped"
-              :busy="busy || !!error"
+              :busy="controlsBusy || !!error"
               :can-undo="!!state?.can_undo"
               :can-schedule="!state?.attempt"
               @undo="undo"
@@ -304,7 +311,7 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
           <template #toolbar>
             <ReviewCardActions
               v-if="!flipped"
-              :busy="busy || !!error"
+              :busy="controlsBusy || !!error"
               :can-undo="!!state?.can_undo"
               :can-schedule="!state?.attempt"
               @undo="undo"
@@ -327,7 +334,7 @@ watch([completedRound, dialogueAvailable, busy, error], ([round, available, work
             <RetroButton
               v-if="!flipped"
               class="w-full rounded-md"
-              :disabled="busy || !!error"
+              :disabled="controlsBusy || !!error"
               @click="flip()"
             >
               显示答案
